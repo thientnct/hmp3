@@ -1,0 +1,192 @@
+From 7dcffc7933a6d90bc036ad17b881434a997bb6ba Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 30 Oct 2026 01:53:37 +0000
+Subject: [PATCH 02/12] ztune: add quantizer zero threshold (Q0) and in-band
+ flatness parameters; ZT1 version string and help text; 64-bit safe align16
+
+---
+ hmp3/src/bitallo3.cpp   | 32 ++++++++++++++++++++++++++++++++
+ hmp3/src/l3math.c       | 10 +++++++++-
+ hmp3/src/pub/ztune.h    |  9 ++++++++-
+ hmp3/src/test/tomp3.cpp |  7 +++++--
+ hmp3/src/ztune.c        |  6 ++++++
+ 5 files changed, 60 insertions(+), 4 deletions(-)
+
+diff --git a/hmp3/src/bitallo3.cpp b/hmp3/src/bitallo3.cpp
+index 9b2010f..11518c0 100644
+--- a/hmp3/src/bitallo3.cpp
++++ b/hmp3/src/bitallo3.cpp
+@@ -268,6 +268,30 @@ zt_tonal_delta ( const float *x, int n, float sxx )
+     return r;
+ }
+ 
++// spectral flatness: noise target reduction (mb) from the band's
++// geometric-to-arithmetic mean energy ratio (sfm <= 0 mb)
++static inline int
++zt_flat_delta ( const float *x, int n, float sxx )
++{
++    int j, r;
++    float mean, eps;
++    int lsum = 0;
++
++    if ( sxx <= 0.0f || n <= 0 )
++        return 0;
++    mean = sxx / ( float ) n;
++    eps = 0.001f * mean;        // -30 dB floor per coefficient
++    for ( j = 0; j < n; j++ )
++        lsum += mbLogC ( x[j] * x[j] + eps );
++    r = mbLogC ( mean + eps ) - lsum / n;       // = -sfm >= 0
++    r = ( int ) ( zt[ZT_FLAT_K] * ( r - zt[ZT_FLAT_REF] ) );
++    if ( r < 0 )
++        r = 0;
++    if ( r > ( int ) zt[ZT_FLAT_MAX] )
++        r = ( int ) zt[ZT_FLAT_MAX];
++    return r;
++}
++
+ ///////////////////////////////////////////////////////////////////////////////
+ // Public Functions
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -903,6 +927,9 @@ CBitAllo3::startup ( SIG_MASK sm[][36], unsigned char signx[][576] )
+                 if ( zt[ZT_TON_K] != 0.0 )
+                     NT[ch][i] -= zt_tonal_delta ( xr[ch] + startBand_l[i],
+                                                   nBand_l[i], xsxx[ch][i] );
++                if ( zt[ZT_FLAT_K] != 0.0 )
++                    NT[ch][i] -= zt_flat_delta ( xr[ch] + startBand_l[i],
++                                                 nBand_l[i], xsxx[ch][i] );
+                 // dropout prevention
+                 tsnr = Noise0[ch][i] - NT[ch][i];
+                 if ( tsnr < ( int ) zt[ZT_DROP_T] )
+@@ -994,6 +1021,11 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+             tonL = zt_tonal_delta ( x, n, sxx[0] );
+             tonR = zt_tonal_delta ( x + 576, n, sxx[1] );
+         }
++        if ( zt[ZT_FLAT_K] != 0.0 )
++        {
++            tonL += zt_flat_delta ( x, n, sxx[0] );
++            tonR += zt_flat_delta ( x + 576, n, sxx[1] );
++        }
+         fnc_ms_process2 ( x, n, s );    //no sqrt(2) scale
+         fnc_sxx ( x, n, sxx + 2 );
+ 
+diff --git a/hmp3/src/l3math.c b/hmp3/src/l3math.c
+index f1a9b13..2860495 100644
+--- a/hmp3/src/l3math.c
++++ b/hmp3/src/l3math.c
+@@ -39,6 +39,7 @@
+ #include <stdio.h>
+ #include <float.h>
+ #include <math.h>
++#include <stdint.h>
+ #include <assert.h>
+ 
+ extern int iframe; // for testing
+@@ -113,6 +114,13 @@ static float quant_table[32] = {
+     0.00132f - 0.4375f, //   31
+ };
+ 
++/* quantizer zero threshold, see ztune.h (stock 0.09460f) */
++void
++l3math_set_q0 ( float q0 )
++{
++    quant_table[0] = q0 - 0.4375f;
++}
++
+ static const float con707 = 0.70710678f;
+ 
+ static const float map_table[] = {
+@@ -132,7 +140,7 @@ align16 ( float *x )
+ {
+     float *y;
+ 
+-    y = ( float * ) ( ( ( ( int ) x ) + 15 ) & ( ~15 ) );
++    y = ( float * ) ( ( ( uintptr_t ) x + 15 ) & ~( uintptr_t ) 15 );     // was (int): truncated 64-bit pointers
+ 
+     return y;
+ }
+diff --git a/hmp3/src/pub/ztune.h b/hmp3/src/pub/ztune.h
+index c3b81fb..27e4e43 100644
+--- a/hmp3/src/pub/ztune.h
++++ b/hmp3/src/pub/ztune.h
+@@ -25,7 +25,7 @@ extern "C"
+ 
+     enum
+     {
+-        ZT_MNR_OFF = 0,     /* VBR noise target offset in mb (100 mb = 1 dB), + = fewer bits */
++        ZT_MNR_OFF = 0,     /* VBR MNR offset in mb (100 mb = 1 dB), + = more bits, like a higher -V */
+         ZT_NT_K0,           /* long-block noise target offset (mb) at sfb 0; + = more noise */
+         ZT_NT_K1,           /* ... at sfb 3 */
+         ZT_NT_K2,           /* ... at sfb 6 */
+@@ -64,6 +64,10 @@ extern "C"
+         ZT_TON_K,           /* tonality: noise target lowered by TON_K*(peak/mean - TON_REF) */
+         ZT_TON_REF,         /*   peak-to-mean ratio (mb) treated as noise-like */
+         ZT_TON_MAX,         /*   largest reduction (mb) */
++        ZT_Q0,              /* quantizer: 0 -> 1 threshold is 0.5 + Q0 in x^(3/4) units (0.0946) */
++        ZT_FLAT_K,          /* flatness: noise target lowered by FLAT_K*(-sfm - FLAT_REF) */
++        ZT_FLAT_REF,        /*   spectral flatness (mb below 0) treated as noise-like */
++        ZT_FLAT_MAX,        /*   largest reduction (mb) */
+         ZT_N
+     };
+ 
+@@ -74,6 +78,9 @@ extern "C"
+        are built. mpeg1_vbr = 1 for MPEG-1 VBR; returns zt_mode */
+     int zt_setup ( int mpeg1_vbr );
+ 
++    /* sets the quantizer's zero threshold (l3math.c) */
++    void l3math_set_q0 ( float q0 );
++
+     /* long-block noise target offset (mb) of coder band i (0..21) */
+     int zt_nt_offset ( int i );
+ 
+diff --git a/hmp3/src/test/tomp3.cpp b/hmp3/src/test/tomp3.cpp
+index baae2e4..6d7f13a 100644
+--- a/hmp3/src/test/tomp3.cpp
++++ b/hmp3/src/test/tomp3.cpp
+@@ -35,7 +35,7 @@
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+-const char versionstring[24] = "5.2.4, 2024-05-31";
++const char versionstring[24] = "5.2.4+A1+ZT1 2026-10-30";
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -1163,7 +1163,10 @@ out_usage (  )
+ 	"\n"
+ 	"\nEnvironment (MPEG-1 VBR): lossless re-coding of every frame (A1) is on."
+ 	"\n          HMP3_A1=0 stock packing, HMP3_A1=1 keep each global_gain"
+-	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary\n" );
++	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary"
++	"\nEnvironment (MPEG-1 VBR joint stereo): Zimtohrli-tuned model (ZT1) is on."
++	"\n          HMP3_ZT=0 stock Helix model and allocation (output identical to A1),"
++	"\n          HMP3_ZT_PRINT=1 print the tuning table, HMP3_ZT_SET=NAME=v,... test values\n" );
+ 
+ 	return 0;
+ }
+diff --git a/hmp3/src/ztune.c b/hmp3/src/ztune.c
+index 03bd5c7..4e8b189 100644
+--- a/hmp3/src/ztune.c
++++ b/hmp3/src/ztune.c
+@@ -47,6 +47,10 @@ static const ZT_DEF zt_def[ZT_N] = {
+     { "TON_K", 0.0 },
+     { "TON_REF", 0.0 },
+     { "TON_MAX", 0.0 },
++    { "Q0", 0.0946 },
++    { "FLAT_K", 0.0 },
++    { "FLAT_REF", 600.0 },
++    { "FLAT_MAX", 0.0 },
+ };
+ 
+ /* Zimtohrli-tuned values: entries not listed here keep their stock value.
+@@ -125,6 +129,8 @@ zt_setup ( int mpeg1_vbr )
+         zt_apply_env_set ( getenv ( "HMP3_ZT_SET" ) );
+     }
+ 
++    l3math_set_q0 ( ( float ) zt[ZT_Q0] );
++
+     /* noise target offsets per coder band, linear between knots */
+     for ( k = 0; k < 7; k++ )
+     {
+-- 
+2.43.0
+

@@ -1,0 +1,4431 @@
+diff --git a/LICENSE b/LICENSE
+new file mode 100644
+index 0000000..7a81bbd
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,10 @@
++MIT License
++
++Copyright (c) 2024 Maik Merten
++Copyright (c) 2026 Igor (https://github.com/IgorCv2)
++
++Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+diff --git a/Makefile b/Makefile
+index 95d4300..1fe12f3 100644
+--- a/Makefile
++++ b/Makefile
+@@ -40,7 +40,7 @@ LFLAGS_MINGW=-lstdc++ -static
+ AR=ar
+ 
+ # source files for encoder library within SRC_PREFIX
+-SRC_LIB_C=a1pack.c amodini2.c cnts.c detect.c emap.c l3init.c l3pack.c mhead.c pcmhpm.c setup.c spdsmr.c xhead.c cnt.c emdct.c filter2.c hwin.c l3math.c pow34.c sbt.c xhwin.c xsbt.c
++SRC_LIB_C=a1pack.c ztune.c e1.c e1dec.c e1zim.c amodini2.c cnts.c detect.c emap.c l3init.c l3pack.c mhead.c pcmhpm.c setup.c spdsmr.c xhead.c cnt.c emdct.c filter2.c hwin.c l3math.c pow34.c sbt.c xhwin.c xsbt.c
+ SRC_LIB_CPP=bitallo.cpp bitallo1.cpp bitallo3.cpp bitalloc.cpp bitallos.cpp bitallosc.cpp mp3enc.cpp srcc.cpp srccf.cpp
+ 
+ # source files for encoder application
+diff --git a/README.md b/README.md
+index 4f5f282..f9a05ff 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,6 @@
+-# hmp3 - Helix MP3 Encoder, with some additions
++# Ultra MP3 Encoder (proof of concept)
++
++Ultra is an experimental MP3 encoder based on hmp3, the Helix MP3 Encoder. It is an unofficial project and is not affiliated with or endorsed by RealNetworks, Inc. RealNetworks and Helix are trademarks of RealNetworks, Inc.; the name Helix is used here only to identify the code this project is based on.
+ 
+ This repository contains a version of the Helix MP3 Encoder with some maintenance work applied to build on modern systems. This targets mostly Linux-based machines (tested on x86-64 and ARM), but project files for Visual Studio 2015 are also included.
+ 
+@@ -6,9 +8,15 @@ This repository contains a version of the Helix MP3 Encoder with some maintenanc
+ 
+ This repository contains a source code copy of the Helix MP3 Encoder in the directory [./hmp3](./hmp3). Please study [./hmp3/LICENSE.txt](./hmp3/LICENSE.txt) for licensing information.
+ 
++The changes made for the Ultra MP3 Encoder are listed, with their dates, in the license block at the top of each changed or added file, and as patches in [./patches](./patches). The source code of this version is available at https://github.com/IgorCv2/hmp3/releases under the RealNetworks Public Source License (RPSL).
++
++If you distribute binaries built from this code, the RPSL (section 2.1(e)) asks for a notice saying that the source code is available under the RPSL and where, and for the Object Code Notice of its Exhibit A: "Helix DNA Client technology included. Copyright (c) RealNetworks, Inc., 1995-2002. All rights reserved." The encoder prints both when it starts.
++
++`hmp3/src/e1zim.c` contains code derived from Zimtohrli, Copyright 2025 The Zimtohrli Authors, used under the Apache License 2.0 ([./hmp3/LICENSE-zimtohrli.txt](./hmp3/LICENSE-zimtohrli.txt)).
++
+ ## On the license of other files in this repository
+ 
+-Files in this repository outside of the [./hmp3](./hmp3) directory are licensed under the terms of the MIT License, unless noted otherwise.
++Files in this repository outside of the [./hmp3](./hmp3) directory are licensed under the terms of the MIT License ([./LICENSE](./LICENSE)), unless noted otherwise. The C test programs in [./tools/e1-dev](./tools/e1-dev) are built with encoder code and are therefore under the RPSL, as their headers say.
+ 
+ ## Compiling
+ 
+@@ -56,3 +64,249 @@ about twice as long. See `hmp3/src/pub/a1pack.h`.
+ * `HMP3_A1STATS=1` prints what the re-coding changed.
+ 
+   `HMP3_A1STATS=1 hmp3 input.wav output.mp3 -V65`
++
++## Zimtohrli-tuned model (ZT1.1)
++
++Helix's psychoacoustic model and bit allocation run on constants that were set by
++hand around 1999–2000. ZT1 gathers them, plus a few new offsets, in one
++43-entry table (`hmp3/src/ztune.c`, `hmp3/src/pub/ztune.h`) and re-fits 28
++entries against the Zimtohrli perceptual metric
++(google/zimtohrli with the fixes-v1 patches). The fit was done at
++`-V62` (MPEG-1 VBR, joint stereo, 44.1 kHz) on the 40 clips of the 2014 public
++multiformat listening test. A1 re-coding stays on and stays lossless on top.
++
++ZT1.1 is ZT1 with one fix: the bitrate calibration (`MNR_OFF`) no longer lowers
++the noise target of short blocks, so transients get exactly A1's bits. In ZT1
++they got 11% fewer, and a frame-level check found the transient in "Waiting"
++at 0:13.4 scoring 1.66 times worse than A1 for about 0.1 s; in ZT1.1 it scores
++0.76 times A1.
++
++ZT1.1 is used for MPEG-1 VBR in joint stereo, the default mode. CBR, `-M0`,
++`-M2`, `-M3` and MPEG-2/2.5 rates keep the stock constants.
++
++* `HMP3_ZT=0` gives the stock model: output byte-identical to the A1 encoder
++  (checked on all 40 clips at -V20, -V62, -V100 -HF2, -V150, -B64, -M0, -M3).
++* `HMP3_ZT_PRINT=1` prints the active table.
++* `HMP3_ZT_SET="NAME=value,..."` overrides entries, for experiments.
++
++### Results at -V62 on the 40 clips (decoded with ffmpeg, Zimtohrli per channel)
++
++| Clips | A1 kb/s | ZT1.1 kb/s | Zimtohrli distance, geometric mean | Clips better | A1 bitrate for ZT1.1's score |
++|---|---|---|---|---|---|
++| all 40 | 138.5 | 138.5 | 6.51e-4 → 5.73e-4 (−12.0%) | 34 of 40 | 147.1 kb/s (ZT1.1 saves 5.8%) |
++| 27 used in the fit | 137.6 | 137.1 | −10.3% | 23 of 27 | saves 5.3% |
++| 13 held out of the fit | 140.9 | 141.9 | −15.5% | 11 of 13 | saves 6.9% |
++
++The table was calibrated (`MNR_OFF`) so that -V62 keeps A1's average bitrate
++on these clips. The same table keeps the bitrate of -V40, -V50, -V74 and -V100
++within 0.5% and lowers the Zimtohrli distance by 13.8%, 12.6%, 11.9% and 10.9%
++there, but only -V62 was fitted. The worst clips are "Only Time" (+6.7%, 4.0%
++fewer bits) and "9-Have-big-expensive-car" (+5.8%, 4.3% fewer bits); the best
++is 37% better. Encoding is about 10% slower than A1. Block switching, M/S
++decisions and the 16 kHz bandwidth are unchanged.
++
++Where the bits moved (noise-to-signal ratio averaged over the clips): about
++0.3–0.8 dB less noise and fewer spectral holes from 8 to 16 kHz, paid for by
++0.8–1.3 dB more noise between 1.2 and 2.5 kHz and below 200 Hz.
++
++### Frame by frame
++
++Zimtohrli's distance is the plain average, over every 11.75 ms step and every
++one of its 128 bands, of a local similarity measured over 94 ms; a short
++problem barely moves a clip's score. `tools/zimtohrli-eval/frames.py` splits
++each clip's distance into its steps (it reproduces pyohrli's distances to
++3e-5). Over 64,616 steps (1,481 half-second blocks): 75% of the blocks are
++better than A1; the hardest 1% of moments are 23% better; the hardest 0.1%,
++all in the most difficult passage of "girl", are 4% worse. leaving out 11
++near-silent blocks, 44 half-second blocks are more than 10% worse, 23 of them
++in "Only Time", and 3 more than 25% worse (Only Time 0:00 and 0:18.7, Severance
++0:01); none is more than 50% worse.
++
++### What changed
++
++| Entry | Stock | ZT1.1 | In plain words |
++|---|---|---|---|
++| ATH_DB | 0 | −7.9 dB | Hearing threshold in the model is 7.9 dB lower: quiet detail is kept as if played louder |
++| DROP_T, DROP_S | 300, 0.375 | 285, 0.24 | Bands close to their noise limit keep a higher minimum signal-to-noise target: fewer bands drop out |
++| MS_SBN, MS_SB, MS_XNT | 16, 200, 300 | 21, 245, 356 | M/S: the extra mid-channel margin now covers all bands up to 16 kHz (was up to 6.2 kHz); the shared M/S noise target is 0.56 dB looser |
++| SPR_T1, SPR_T2 | 1.2, 1.2 | 1.62, 1.25 | Masking spreads less far from a loud band, mainly toward higher frequencies |
++| SPR_LDT, SPR_HDT | 0.071, 22.5 | 0.119, 21.5 | ... less again below about 700 Hz, and higher bands mask lower ones less from about 8 kHz up (was 10 kHz) |
++| SM_SNRMUL, SM_OFF, SM_DVTHR | 1.3, −850, 500 | 0.95, −831, 624 | The per-granule masking offset reacts less strongly to how dense or peaky each granule's spectrum is |
++| SM_DMREF, SM_DMDIV, SM_DMSTART | 300, 16, 13 | 482, 26, 16 | The extra masking assumed in the top bands starts above 7.5 kHz (was 4.2 kHz) and depends less on the granule's offset |
++| NT_K0..K7 | 0 | −25, −87, −17, +99, −130, −34, −4, +37 mb | Per-band noise targets (80 Hz … 16 kHz), in 1/100 dB; + allows more noise |
++| Q0 | 0.0946 | 0.133 | Very small values are rounded to zero a little more often; the bits go elsewhere |
++| TON_K | 0 | 0.046 | Bands with a peaky spectrum get a slightly lower noise target |
++| PE_FLOOR | 0.1 | 0.096 | Pre-echo control in long blocks, marginally stricter |
++| MNR_OFF | 0 | −245 mb | Calibration: -V62 keeps A1's bitrate (long blocks only) |
++
++Kept at stock on purpose, although Zimtohrli would have liked to move them: the
++pre-echo growth limit (PE_MUL, never weaker than stock), the short block
++threshold and the short-block noise target (Zimtohrli rewards fewer and cheaper
++short blocks, which risks pre-echo), and the 16 kHz bandwidth at -V62 (Zimtohrli
++rewards content above 16 kHz strongly: the original lowpassed at 16 kHz already
++scores about 28% of A1's distance on a typical clip, but whether that is audible
++is for a listening test to decide).
++
++### How it was fitted
++
++Each candidate table was first re-calibrated to A1's total bitrate on the 27
++fitting clips, then scored as the mean log ratio of its Zimtohrli distance to
++A1's per clip (a geometric mean over clips), plus a penalty for every clip that
++got worse and a small pull toward the stock values. A CMA-ES search ran 19
++generations of 14 candidates over 28 entries; the final table is the mean of the
++8 best candidates, rounded, then calibrated on all 40 clips. The 13 held-out
++clips were never used in the search. Scripts: `tools/zimtohrli-eval`.
++
++### Caveats
++
++Zimtohrli is one metric with one listener model; ZT1.1 has not been listened
++to. At this bitrate its MOS mapping saturates (4.83 → 4.85), so distances are
++compared on a log scale. First ABX targets: "Only Time" 0:00 and 0:18,
++"girl" 0:10–0:12, "Severance" 0:01, and the clips with the biggest gains
++(speech, "Shinsho pool", "Jupiter", "Girl In The Fire").
++
++## Zimtohrli-scored allocation search (E1)
++
++ZT1.1 re-fitted the model's constants once, offline. E1 keeps the model and
++lets Zimtohrli judge every granule while encoding. For each long granule the
++encoder quantizes the spectrum 8 times, with the noise target shifted by −4,
++−3, −2, −1, 0, +1, +2 and +3 dB. Each try is decoded by a small MP3 decoder
++inside the encoder and scored against the input by a C port of Zimtohrli
++(fixes-v1). The score covers every spectrogram cell the try can change,
++about 0.4 s around the granule. The encoder keeps the try with the lowest
++
++    J = Zimtohrli loss of the try / running Zimtohrli distance of the file + mu x bits
++
++`mu` is calibrated so that `-V61` keeps A1's `-V61` bitrate on the 40 clips:
++0.44 for `-E1`, 0.39 for `-E1Z`. The granules after the current
++one are not coded yet, so their error is taken as zero. That makes E1 a
++greedy, single-pass search ("naive E1").
++
++* `-E1` runs E1 on the stock Helix model: A1 + E1.
++* `-E1Z` runs E1 on the ZT1.1 model, with the per-band error map (below).
++  `HMP3_E1_BANDS=0` gives `-E1Z` without the map, byte-identical to the
++  previous `-E1Z`.
++* `HMP3_E1=1` does the same as a switch, with the model chosen by `HMP3_ZT`.
++  `HMP3_E1STATS=1` prints a summary. The other settings are listed in `-h`.
++* MPEG-1 VBR only (32, 44.1 and 48 kHz; stereo, joint stereo and mono). The
++  stream is standard MP3; nothing changes on the decoder side.
++* Speed, per second of audio on one core with AVX2: `-E1` about 0.65 s and
++  `-E1Z` about 0.76 s, against 0.007 s for A1. Without AVX2 about 40% more.
++  Both code paths give identical files.
++* The encoder holds 10 frames of lookahead internally. Files are not
++  affected; gapless information and timing are unchanged.
++
++Checks behind it:
++
++* E1's decoder matches ffmpeg's decode of the same file to −123 dB.
++* The Zimtohrli port is within 0.03% of pyohrli on a full clip.
++* With only the stock try allowed, E1 writes exactly A1's audio frames.
++
++### Safeguards
++
++Zimtohrli is one metric, and it has blind spots a search could exploit. E1
++does not touch the following:
++
++| Risk | Safeguard |
++|---|---|
++| Weaker pre-echo control | Block switching (attack detector, short-block threshold) and the model's pre-echo limit run before E1, and E1 never changes them |
++| Fewer bits for transients | Short-block granules are not searched and keep the model's allocation. Start and stop granules, the long granule after a stop, and long granules next to an attack above half the short-block threshold can only get offsets ≤ 0, that is as many bits or more |
++| Bits spent above 16 kHz | Offsets apply only to scalefactor bands that start below 16 kHz. The bands above keep the model's noise target, and the bandwidth is unchanged |
++| Spectral holes | A try with fewer bits than the stock try is refused if it empties any band below 16 kHz that the stock try codes |
++| Many small gains bought with a few bad moments | A try with fewer bits than the stock try is refused if its local Zimtohrli loss is above 1.25 times the stock try's. The noise target never rises more than 3 dB in a granule |
++| Stereo image | The M/S decision is made before E1 and kept. Both channels get the same offset |
++
++Checked on the 40 clips at -V61, against A1:
++
++* Short-block granules got exactly A1's bits.
++* Start, stop and after-stop granules got 4–6% more bits, and their local
++  Zimtohrli distance fell by 12–14%.
++* Noise above 16 kHz is unchanged.
++* Below 16 kHz the average noise-to-signal ratio of no band moved by more
++  than 0.24 dB: slightly more noise below 2.5 kHz, slightly less from 5 to
++  12.5 kHz.
++* Spectral holes rose a little from 2.5 to 10 kHz, for example from 1.83% to
++  2.07% of cells at 6.3–8 kHz. A hole here is a time–frequency cell decoded
++  more than 10 dB below the original.
++
++### Results at -V61 on the 40 clips (decoded with ffmpeg, Zimtohrli per channel, full DTW)
++
++| Encoder | kb/s | Zimtohrli distance, geometric mean | Clips better than A1 | Worst / best clip | A1 bitrate for the same distance | Bitrate saved at equal Zimtohrli |
++|---|---|---|---|---|---|---|
++| A1 | 137.5 | 6.60e-4 | | | | |
++| ZT1.1 | 137.5 | 5.81e-4 (−11.9%) | 35 of 40 | +7.7% / −37.9% | 146.1 kb/s | 5.9% |
++| E1 (`-E1`, A1 + E1) | 137.4 | 5.32e-4 (−19.4%) | 37 of 40 | +6.2% / −44.0% | 152.3 kb/s | 9.8% |
++| E1 on ZT1.1 without the map (previous `-E1Z`) | 137.5 | 4.81e-4 (−27.1%) | 37 of 40 | +9.5% / −60.8% | 159.6 kb/s | 13.9% |
++| E1 on ZT1.1 with the per-band error map (`-E1Z`) | 137.5 | 4.60e-4 (−30.3%) | 39 of 40 | +0.6% / −61.3% | 163.3 kb/s | 15.8% |
++
++The A1 bitrate for the same distance is read off A1's own curve (−V56 …
++−V92, interpolated on a log–log scale). E1 was not fitted on these clips; only
++`mu` was calibrated, as one number for all 40. On the 13 clips that were held
++out of the ZT1 fit, E1 saves 10.5%, E1 on ZT1.1 15.9% without the map and
++17.7% with it.
++
++E1 also moves bits between files, as any quality-targeted VBR does. Speech and
++sparse clips get up to 10% more bits than with A1, for 28–44% lower distance.
++Dense clips get up to 8% fewer. The three clips that end up worse than A1 are
++three of those: "9-Have-big-expensive-car" (+6.2%, 6.7% fewer bits), "Can't
++Wait Until Tonight" (+4.3%, 8.2% fewer) and "Robots" (+1.2%, 6.5% fewer).
++
++### Frame by frame (1,466 half-second blocks, 15 near-silent ones left out)
++
++| | Median block vs A1 | Blocks >10% worse | >25% worse | >50% worse | Hardest 1% of A1's blocks | Worst 0.1% of steps | Worst step |
++|---|---|---|---|---|---|---|---|
++| A1 | | | | | | 4.27e-3 | 5.89e-3 |
++| ZT1.1 | 0.94 | 36 | 6 | 0 | 22% better | 4.20e-3 | 6.14e-3 |
++| E1 | 0.86 | 28 | 3 | 0 | 39% better | 2.87e-3 | 4.25e-3 |
++| E1 on ZT1.1, no map | 0.81 | 46 | 1 | 0 | 52% better | 2.67e-3 | 4.10e-3 |
++| `-E1Z` (with the map) | 0.77 | 7 | 0 | 0 | 52% better | 2.67e-3 | 4.06e-3 |
++
++E1 mostly improves the worst moments: its worst 0.1% of 11.75 ms steps score
++33% better than A1's. Its three blocks more than 25% worse are in "Can't Wait
++Until Tonight" (0:08.6 and 0:28.3, 1.28 and 1.26 times A1's distance) and
++"Waiting" (0:02.5, 1.25 times).
++
++### Per-band error map (in `-E1Z`)
++
++The 8 tries shift every band below 16 kHz by the same amount. The map lets
++bands differ. Every scored try also keeps its Zimtohrli loss per frequency
++channel and its bits per scalefactor band (Huffman bits in the tables the
++allocator chose, plus the band's scalefactor length). The 128 channels are
++mapped onto the bands by centre frequency. Each band then picks, among the
++8 tries, the offset with the lowest band loss / running distance + `mu` ×
++band bits. Those per-band offsets make a 9th try, which is quantized and
++scored exactly like the others and coded only if its J is the lowest of all.
++
++* The safeguards carry over band by band. A transient granule's tries only
++  have offsets ≤ 0, so its mixed try has too. Bands at or above 16 kHz keep
++  offset 0. As soon as one band has a positive offset, the mixed try counts
++  as a try with fewer bits, so the hole and 1.25× local-loss guards apply.
++* Cost: one more try, 11% slower than the previous `-E1Z` (0.76 against
++  0.69 s per second of audio, measured on 4 clips).
++* The mixed try was coded in 42% of the searched granules over the 40 clips
++  (23,639 of 56,791).
++* Against the previous `-E1Z` at the same bitrate, the distance is 4.4% lower
++  (better on all 40 clips, by 0.7% to 8.1%). At equal Zimtohrli that is about
++  2% fewer bits: 1.7% read off the previous `-E1Z`'s own curve, 2.2% read off
++  A1's.
++* Where the noise moved, against the previous `-E1Z`: 0.1–0.24 dB less below
++  400 Hz and 0.05–0.14 dB less from 0.8 to 4 kHz, 0.06–0.19 dB more from 4 to
++  16 kHz. Nothing changed above 16 kHz. Spectral holes stayed within ±0.1
++  points, except 13.45% → 13.89% of cells at 14–16 kHz.
++* Short-block granules still get exactly the model's bits (ZT1.1's here).
++  Start, stop and after-stop granules get 3–6% more bits than ZT1.1, and
++  score 13% better locally.
++
++### Caveats
++
++* Zimtohrli is the only judge, and E1 has not been listened to. The per-band
++  map follows Zimtohrli band by band, which nobody has checked against ears
++  either. ABX targets:
++  the three blocks above, "9-Have-big-expensive-car" 0:00–0:03, and the
++  speech clips, which gain the most.
++* `mu` is calibrated for -V61 only. At other -V settings the search is the
++  same, but the bitrate will not match A1's.
++* Greedy and single-pass: each granule is chosen as if the following ones had
++  no error. A second pass or a lookahead over the next granules (E2) should do
++  better, at a further cost in speed.
++* MPEG-1 VBR only; CBR, MPEG-2/2.5 and dual channel are unchanged.
+diff --git a/hmp3/LICENSE-zimtohrli.txt b/hmp3/LICENSE-zimtohrli.txt
+new file mode 100644
+index 0000000..ea6547e
+--- /dev/null
++++ b/hmp3/LICENSE-zimtohrli.txt
+@@ -0,0 +1,170 @@
++
++                                 Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++   1. Definitions.
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++   2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++   3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++   4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++   5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++   6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++   7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++   8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++   9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++   END OF TERMS AND CONDITIONS
++   APPENDIX: How to apply the Apache License to your work.
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "[]"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++   Copyright [yyyy] [name of copyright owner]
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++       http://www.apache.org/licenses/LICENSE-2.0
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
+diff --git a/hmp3/mp3enc_asm.vcxproj b/hmp3/mp3enc_asm.vcxproj
+index 3c24480..ada543a 100644
+--- a/hmp3/mp3enc_asm.vcxproj
++++ b/hmp3/mp3enc_asm.vcxproj
+@@ -1,4 +1,13 @@
+ ﻿<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Part of the Helix MP3 Encoder, subject to the RealNetworks Public Source
++  License; see LICENSE.txt and RPSL.txt in this directory.
++  Modified by Igor (https://github.com/IgorCv2) for the Ultra MP3 Encoder:
++    2026-10-04  added src\a1pack.c (lossless re-coding)
++    2026-10-30  added src\ztune.c (tuning table)
++    2026-10-31  added src\e1.c, src\e1dec.c, src\e1zim.c (allocation search)
++    2026-11-25  this notice
++-->
+ <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|Win32">
+@@ -115,6 +124,10 @@
+   </ItemDefinitionGroup>
+   <ItemGroup>
+     <ClCompile Include="src\a1pack.c" />
++    <ClCompile Include="src\ztune.c" />
++    <ClCompile Include="src\e1.c" />
++    <ClCompile Include="src\e1dec.c" />
++    <ClCompile Include="src\e1zim.c" />
+     <ClCompile Include="src\amodini2.c" />
+     <ClCompile Include="src\bitallo.cpp" />
+     <ClCompile Include="src\bitallo1.cpp" />
+diff --git a/hmp3/src/a1pack.c b/hmp3/src/a1pack.c
+index 4488e02..b2f1b46 100644
+--- a/hmp3/src/a1pack.c
++++ b/hmp3/src/a1pack.c
+@@ -1,3 +1,44 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-04  created: lossless re-coding of MPEG-1 VBR frames (A1)
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
+ /*
+  * a1pack.c - lossless re-coding of MPEG-1 Layer III granules (roadmap stage A1).
+  *
+diff --git a/hmp3/src/amodini2.c b/hmp3/src/amodini2.c
+index aabd16f..778308e 100644
+--- a/hmp3/src/amodini2.c
++++ b/hmp3/src/amodini2.c
+@@ -32,6 +32,11 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  model and allocation constants gathered in one tuning
++ *                 table
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */  
+ 
+@@ -48,6 +53,7 @@
+ #include "balow.h"      // sf band table generator
+ 
+ #include "hxtypes.h"
++#include "ztune.h"
+ 
+ static const int rate_table[2][3] = {
+     { 22050, 24000, 16000 },
+@@ -212,11 +218,11 @@ spread_barkPSX ( float bz0, float bz )
+ 
+ // conv_coef[i] = [bz = bval[i]]
+ 
+-    t1 = 1.2;
+-    t2 = 1.2;
++    t1 = zt[ZT_SPR_T1];     // stock 1.2
++    t2 = zt[ZT_SPR_T2];     // stock 1.2
+ 
+ //dt = 0.125*(4.0 - bz0);
+-    dt = ( 0.5 / 7.0 ) * ( 7.0 - bz0 );
++    dt = zt[ZT_SPR_LDT] * ( 7.0 - bz0 );   // stock ( 0.5 / 7.0 )
+     if ( dt < 0.0 )
+         dt = 0.0;
+     t1 = t1 + dt;
+@@ -225,7 +231,7 @@ spread_barkPSX ( float bz0, float bz )
+ // decrease high masking low at high freqs
+ // this helps dip at 13KHz on white noise
+ // besides, abs thres starts to soar at 13KHz
+-    dt = bz0 - 22.5;
++    dt = bz0 - zt[ZT_SPR_HDT];     // stock 22.5
+     if ( dt < 0.0 )
+         dt = 0.0;
+     t2 = t2 + dt;
+@@ -878,6 +884,8 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],
+         athres[i] =
+             finterp_fnc ( freq_absthres,
+                           freq ) * ( partLong[i + 1] - partLong[i] );
++        if ( zt[ZT_ATH_DB] != 0.0 )
++            athres[i] *= ( float ) pow ( 10.0, 0.1 * zt[ZT_ATH_DB] );
+     }
+     snr_factor[i] = 1.0f;
+     bval[i] = bval[i - 1];
+@@ -898,11 +906,11 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],
+     assert ( ntot <= ( 2200 - 128 ) );
+ 
+ // adjust coefs for non-linear summation
+-#define alpha 0.30      // alpha factor must agree with SpdSmr.c
++// alpha factor must agree with SpdSmr.c, stock 0.30
+     for ( i = 128; i < ( ntot + 128 ); i++ )
+     {
+         if ( w_spdLong[i] > 0.0f )
+-            w_spdLong[i] = pow ( w_spdLong[i], alpha );
++            w_spdLong[i] = pow ( w_spdLong[i], zt[ZT_ALPHA] );
+     }
+ 
+ // insert norm factor in w_spd
+diff --git a/hmp3/src/bitallo3.cpp b/hmp3/src/bitallo3.cpp
+index ee98eff..74529fd 100644
+--- a/hmp3/src/bitallo3.cpp
++++ b/hmp3/src/bitallo3.cpp
+@@ -32,10 +32,20 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  model and allocation constants gathered in one tuning
++ *                 table; quantizer zero-threshold and in-band flatness
++ *                 tuning entries; short blocks keep the stock noise target;
++ *                 recalibration (ZT1.1)
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */  
+ 
+ #include "bitallo3.h"
++#include "ztune.h"
+ 
+ extern "C"
+ {
+@@ -226,6 +236,71 @@ static int target_table[16] = {
+     15,  // 15
+ };
+ 
++/*---------------------------------------------------------------*/
++// dropout prevention: a band whose energy is less than DROP_T above its
++// noise target gets its target lowered so that the target snr becomes
++// DROP_T - (DROP_T - tsnr)*DROP_S. Stock: [-500,300] -> [0,300].
++static inline int
++zt_dropout_delta ( int tsnr )
++{
++    double T = zt[ZT_DROP_T], S = zt[ZT_DROP_S];
++    int target;
++
++    if ( T == 300.0 && S == 0.375 )
++        return 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;      // stock, exact
++    target = ( int ) floor ( T - ( T - tsnr ) * S - 0.5 );
++    return target - tsnr;
++}
++
++// tonality: noise target reduction (mb) from the band's peak-to-mean
++// energy ratio; x = band coefficients (any sign), sxx = their energy
++static inline int
++zt_tonal_delta ( const float *x, int n, float sxx )
++{
++    int j, r;
++    float m = 0.0f, a;
++
++    if ( sxx <= 0.0f )
++        return 0;
++    for ( j = 0; j < n; j++ )
++    {
++        a = x[j] * x[j];
++        if ( a > m )
++            m = a;
++    }
++    r = mbLogC ( ( float ) n * m ) - mbLogC ( sxx );     // >= 0
++    r = ( int ) ( zt[ZT_TON_K] * ( r - zt[ZT_TON_REF] ) );
++    if ( r < 0 )
++        r = 0;
++    if ( r > ( int ) zt[ZT_TON_MAX] )
++        r = ( int ) zt[ZT_TON_MAX];
++    return r;
++}
++
++// spectral flatness: noise target reduction (mb) from the band's
++// geometric-to-arithmetic mean energy ratio (sfm <= 0 mb)
++static inline int
++zt_flat_delta ( const float *x, int n, float sxx )
++{
++    int j, r;
++    float mean, eps;
++    int lsum = 0;
++
++    if ( sxx <= 0.0f || n <= 0 )
++        return 0;
++    mean = sxx / ( float ) n;
++    eps = 0.001f * mean;        // -30 dB floor per coefficient
++    for ( j = 0; j < n; j++ )
++        lsum += mbLogC ( x[j] * x[j] + eps );
++    r = mbLogC ( mean + eps ) - lsum / n;       // = -sfm >= 0
++    r = ( int ) ( zt[ZT_FLAT_K] * ( r - zt[ZT_FLAT_REF] ) );
++    if ( r < 0 )
++        r = 0;
++    if ( r > ( int ) zt[ZT_FLAT_MAX] )
++        r = ( int ) zt[ZT_FLAT_MAX];
++    return r;
++}
++
+ ///////////////////////////////////////////////////////////////////////////////
+ // Public Functions
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -258,6 +333,7 @@ ill_is_pos ( 7 ), ms_correlation_memory ( 0 ), int_dummy ( 0 )
+     memset ( ix10x, 0, sizeof ( ix10x ) );
+     memset ( preemp, 0, sizeof ( preemp ) );
+     memset ( scalefactor_scale, 0, sizeof ( scalefactor_scale ) );
++    memset ( e1_dNT, 0, sizeof ( e1_dNT ) );
+ 
+ }
+ 
+@@ -442,6 +518,9 @@ gz_con2 = 104.585000f;
+             taperNT[i] -= 10 * mnrGOLD[i];
+         }
+     }
++    // tuned noise target offsets per band (all 0 in the stock table)
++    for ( i = 0; i < 22; i++ )
++        taperNT[i] += zt_nt_offset ( i );
+ 
+     if ( h_id == 1 )
+     {   // mpeg-1
+@@ -536,7 +615,9 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
+         }
+         else
+         {
+-            MNR0 = initialMNR + 400;
++            // short blocks keep the uncalibrated MNR: the VBR calibration
++            // (MNR_OFF) is for the long-block tuning only
++            MNR0 = initialMNR - ( int ) zt[ZT_MNR_OFF] + ( int ) zt[ZT_SHORT_MNR];  // stock +400
+         }
+         FeedbackBits =
+             BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
+@@ -854,12 +935,18 @@ CBitAllo3::startup ( SIG_MASK sm[][36], unsigned char signx[][576] )
+             {
+                 activeBands += nBand_l[i];
+                 mask = mbLogB ( sm[ch][i].mask ) - look_log_cbwmb[i];
+-                NT[ch][i] = mask - mnr + taperNT[i];    // noise target
++                NT[ch][i] = mask - mnr + taperNT[i] + e1_dNT[i];        // noise target
++                if ( zt[ZT_TON_K] != 0.0 )
++                    NT[ch][i] -= zt_tonal_delta ( xr[ch] + startBand_l[i],
++                                                  nBand_l[i], xsxx[ch][i] );
++                if ( zt[ZT_FLAT_K] != 0.0 )
++                    NT[ch][i] -= zt_flat_delta ( xr[ch] + startBand_l[i],
++                                                 nBand_l[i], xsxx[ch][i] );
+                 // dropout prevention
+                 tsnr = Noise0[ch][i] - NT[ch][i];
+-                if ( tsnr < 300 )
++                if ( tsnr < ( int ) zt[ZT_DROP_T] )
+                 {       // [-500,300] -> [0,300]
+-                    tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                    tsnr = zt_dropout_delta ( tsnr );
+                     NT[ch][i] -= tsnr;
+                 }
+             }
+@@ -912,6 +999,7 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+     int Noise0L, Noise0R;
+     int NTR, NTL;
+     int tsnr;
++    int tonL, tonR;
+ 
+ //int yNT;
+ //int d;
+@@ -939,6 +1027,17 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+     {
+         n = nBand_l[i];
+         fnc_sxx ( x, n, sxx );
++        tonL = tonR = 0;
++        if ( zt[ZT_TON_K] != 0.0 )
++        {
++            tonL = zt_tonal_delta ( x, n, sxx[0] );
++            tonR = zt_tonal_delta ( x + 576, n, sxx[1] );
++        }
++        if ( zt[ZT_FLAT_K] != 0.0 )
++        {
++            tonL += zt_flat_delta ( x, n, sxx[0] );
++            tonR += zt_flat_delta ( x + 576, n, sxx[1] );
++        }
+         fnc_ms_process2 ( x, n, s );    //no sqrt(2) scale
+         fnc_sxx ( x, n, sxx + 2 );
+ 
+@@ -954,13 +1053,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         else
+         {
+             maskL = ( mbLogB ( sm[0][i].mask ) - cbwmb );
+-            NTL = maskL - mnr + taperNT[i];     // noise target left
++            NTL = maskL - mnr + taperNT[i] - tonL + e1_dNT[i];  // noise target left
+ 
+             // dropout prevention
+             tsnr = Noise0L - NTL;
+-            if ( tsnr < 300 )
++            if ( tsnr < ( int ) zt[ZT_DROP_T] )
+             {   // [-500,300] -> [0,300]
+-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                tsnr = zt_dropout_delta ( tsnr );
+                 NTL -= tsnr;
+             }
+ 
+@@ -972,13 +1071,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         else
+         {
+             maskR = ( mbLogB ( sm[1][i].mask ) - cbwmb );
+-            NTR = maskR - mnr + taperNT[i];     // noise target right
++            NTR = maskR - mnr + taperNT[i] - tonR + e1_dNT[i];  // noise target right
+ 
+             // dropout prevention
+             tsnr = Noise0R - NTR;
+-            if ( tsnr < 300 )
++            if ( tsnr < ( int ) zt[ZT_DROP_T] )
+             {   // [-500,300] -> [0,300]
+-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                tsnr = zt_dropout_delta ( tsnr );
+                 NTR -= tsnr;
+             }
+ 
+@@ -1015,14 +1114,14 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         Nsum = Noise0[0][i];
+         Ndiff = Noise0[1][i];
+ 
+-        xNT = HX_MIN ( NTL, NTR ) + 300;   // scale by 300 for ms sqrt
++        xNT = HX_MIN ( NTL, NTR ) + ( int ) zt[ZT_MS_XNT];  // scale by 300 for ms sqrt
+ 
+         NT[1][i] = NT[0][i] = xNT;
+         if ( Ndiff < xNT )
+         {
+             NT[0][i] = LogSubber ( xNT, Ndiff );
+-            if ( i < 16 )
+-                NT[0][i] -= 200;        // x7 baseline 10/25/99
++            if ( i < ( int ) zt[ZT_MS_SBN] )
++                NT[0][i] -= ( int ) zt[ZT_MS_SB];       // x7 baseline 10/25/99, stock 200
+         }
+         if ( Nsum < xNT )
+         {
+diff --git a/hmp3/src/e1.c b/hmp3/src/e1.c
+new file mode 100644
+index 0000000..2015950
+--- /dev/null
++++ b/hmp3/src/e1.c
+@@ -0,0 +1,999 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  created: Zimtohrli-scored allocation search with
++ *                 safeguards (-E1, -E1Z)
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * e1.c - E1 search controller.
++ *
++ * Timeline (per channel):
++ *   n      input sample index (encoder input, 0 = first sample)
++ *   n_dec  decoder output index; granule g decodes to n_dec in [576g, 576g+576)
++ *   n_dec = n + E1_D   (encoder + decoder delay; measured by decoding the
++ *                       unquantized spectrum against the input: 2209)
++ *
++ * The distorted signal Zimtohrli sees is z[n] = xbl[n] + e[n + D], where
++ * xbl is the encoder's (DC filtered) input passed through the analysis and
++ * synthesis filterbanks with the subbands above the coded bandwidth removed,
++ * and e is the decoded quantization error (decoder applied to
++ * dequantized - unquantized spectrum). Since the decoder is linear this is
++ * the decoded MP3, and it lets a try for granule g be scored before the
++ * following granules exist: their error is taken as zero.
++ *
++ * A try changes z on [576g - D, 576g - D + 1632) (two IMDCT halves plus the
++ * synthesis filter memory). Its score is the Zimtohrli loss sum(1 - nsim)
++ * over every spectrogram cell those samples can reach, both channels:
++ * the steps the changed samples fall in, E1_KD steps of filter ring-down,
++ * and the 14 steps after them that NSIM windows look back from.
++ *
++ * Choice per granule: J = loss / dbar + mu * bits, dbar = running mean loss
++ * per cell of the clip so far (so mu is a relative, scale-free weight; the
++ * clip-level optimum for a geometric-mean distance), bits = Huffman bits as
++ * counted by the allocator + scalefactor bits.
++ *
++ * Per-band error map (part of -E1Z; HMP3_E1_BANDS=0/1 to change): every
++ * scored try also keeps its Zimtohrli loss per channel, summed over the
++ * cells it can change, and its bits per scalefactor band (the Huffman
++ * tables the allocator chose, plus the band's scalefactor length). With the
++ * channels mapped onto the bands below 16 kHz, each band picks the offset
++ * whose band loss / dbar + mu x band bits was lowest among the uniform
++ * tries. Those per-band offsets make one more try, quantized and scored
++ * exactly like the others; it is coded only if its J is the lowest. All
++ * safeguards hold band by band (a transient granule's tries, so also the
++ * mix, only have offsets <= 0; bands at or above 16 kHz keep offset 0; the
++ * mix counts as a try with fewer bits, for the two guards below, as soon as
++ * one band has a positive offset).
++ *
++ * Safeguards: block types and the M/S decision are made before E1 and kept;
++ * short granules are not searched; start, stop, the long granule after a
++ * stop, and long granules next to an attack only get offsets <= 0 (as many
++ * or more bits); offsets are not applied at or above 16 kHz; the largest
++ * offset is +3 dB; a try with fewer bits than the stock try is refused if it
++ * empties a band below 16 kHz that the stock try codes, or if its local
++ * Zimtohrli loss exceeds HMP3_E1_GUARD x the stock try's.
++ *
++ * Settings (command line -E1 / -E1Z, or environment):
++ *   HMP3_E1=1          enable (model as selected by HMP3_ZT)
++ *   HMP3_E1_MU=x       weight of one bit against the normalized loss;
++ *                      default 0.44 (-E1) / 0.39 (-E1Z, with the per-band
++ *                      map) / 0.40 (ZT1.1 model without the map), where
++ *                      -V61 keeps A1's -V61 bitrate on the 40 test clips
++ *   HMP3_E1_BANDS=0/1  per-band error map try (default: on with the ZT1.1
++ *                      model, i.e. -E1Z; off with the stock model, -E1)
++ *   HMP3_E1_CAND=list  noise target offsets in mb, e.g. -400,-200,0,200
++ *   HMP3_E1_GUARD=x    a try with fewer bits may lose at most this factor
++ *                      of the stock try's local Zimtohrli loss (1.25)
++ *   HMP3_E1_ATT=x      attack measure, as a fraction of the short block
++ *                      threshold, from which a long granule counts as
++ *                      transient (0.5)
++ *   HMP3_E1_KD=n       ring-down steps scored after the changed samples (2)
++ *   HMP3_E1STATS=1     print statistics at the end
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <math.h>
++#include "e1.h"
++
++void window ( const float vbuf[] );     /* sbt.c */
++void fidct_L3 ( float c[] );
++int fidct_init ( void );
++const int *e1d_sfb_long ( int sr_index );
++
++#define RING      32768         /* xbl ring (samples), power of 2 */
++#define SRING     256           /* step rings, power of 2 */
++#define ERRLEN    1728          /* decoded error span of one try: 3 granules */
++#define MAXCAND   16
++#define E1_D      2209          /* n_dec - n: encoder + decoder delay (measured) */
++#define E1_DAS    481           /* analysis + synthesis filterbank delay */
++#define E1_MU_A1  0.44          /* default bit weight, A1 model */
++#define E1_MU_ZT  0.40          /* default bit weight, ZT1.1 model */
++#define E1ZB_MU   0.39          /* default bit weight, ZT1.1 model with the
++                                   per-band error map (-E1Z) */
++
++struct E1
++{
++    int nch, sr, sr_index, nsb, hfband;
++    int D, Das, kd;
++    float in_scale;             /* encoder pcm -> [-1, 1] */
++    float x_scale;              /* xr -> dequantized scale */
++    int ncand_all, cand_all[MAXCAND];
++    double mu, guard, attfrac;
++    int sbt;
++    int trace;
++    long long ntrunc;
++    /* fifo of input frames */
++    int fifo_frames, fifo_count, fifo_head;
++    float *fifo;
++    /* input side */
++    long long nin;
++    int dc_on;
++    float dc_alpha, dc_d[2];
++    float rb[2][544];
++    E1DecCh as[2];
++    float *xbl[2];
++    long long nas;
++    float slot[2][32];
++    int nslot;
++    E1Rs rsx[2];
++    E1ZAna zx[2];
++    float *ref[2];              /* [SRING][128] */
++    long long nref;
++    /* committed decode side */
++    long long g;
++    E1DecCh dec[2];
++    E1Rs rsz[2];
++    E1ZAna zz[2];
++    float *dis[2];
++    long long ndis, nfin;
++    double csum, ccount;
++    /* granule */
++    float X[2][576];
++    float sigb[2][ERRLEN * 4 + 8192];   /* base filtered samples */
++    int mbase, L, nskip;
++    int bt, prot;
++    int ncand, cand[MAXCAND], scored[MAXCAND];
++    double J[MAXCAND], Dl[MAXCAND];
++    int bits[MAXCAND];
++    unsigned int act[MAXCAND][2];
++    int best;
++    /* per-band error map (-E1B): loss per Zimtohrli channel and bits per
++       scalefactor band of every scored try, both audio channels summed */
++    int bands;                  /* 1 = build the mixed try */
++    int chan_band[E1Z_NCH];     /* scalefactor band of each channel, -1 none */
++    double lc[MAXCAND][E1Z_NCH];
++    int bb[MAXCAND][22];
++    int pos[MAXCAND];           /* try lowers the noise target nowhere: has an offset > 0 */
++    int kmix;                   /* index of the mixed try, -1 none */
++    int mixoff[22];
++    /* debug dumps (HMP3_E1_DUMP=prefix) */
++    FILE *fy0, *fyq, *fz, *fxf;
++    E1DecCh dec0[2], decq[2];
++    double sc_num, sc_den;
++    /* stats */
++    long long ngr, nsearch, nprot, nguard, nhole;
++    long long nmix_built, nmix_chosen, nmix_same;
++    long long hist[MAXCAND];
++    double bits_sum, bits0_sum;
++};
++
++static void base_prepare(E1 *e);
++static void sf_band_bits(const GR *gr, const SCALEFACT *sf, int hb[22]);
++
++static int env_int(const char *n, int d)
++{
++    const char *s = getenv(n);
++    return (s && *s) ? atoi(s) : d;
++}
++
++static double env_dbl(const char *n, double d)
++{
++    const char *s = getenv(n);
++    return (s && *s) ? atof(s) : d;
++}
++
++/*------------------------------------------------------------------*/
++static void ref_push(E1 *e, int ch, const float *x, int n)
++{
++    float x48[1152 * 2 + 64];
++    float st[8 * E1Z_NCH];
++    int m, ns, i;
++    m = e1rs_push(&e->rsx[ch], x, n, x48);
++    ns = e1z_ana_push(&e->zx[ch], x48, m, st);
++    for (i = 0; i < ns; i++)
++        memcpy(e->ref[ch] + (size_t) ((e->nref + i) & (SRING - 1)) * E1Z_NCH,
++               st + i * E1Z_NCH, sizeof(float) * E1Z_NCH);
++    if (ch == e->nch - 1)
++        e->nref += ns;
++}
++
++static void as_slot(E1 *e)
++{
++    int ch, k;
++    for (ch = 0; ch < e->nch; ch++) {
++        float tmp[32 * 18], sb[32], pcm[32];
++        float *rb = e->rb[ch];
++        memmove(rb + 32, rb, 512 * sizeof(float));
++        for (k = 0; k < 32; k++)
++            rb[31 - k] = e->slot[ch][k];
++        window(rb);
++        fidct_L3(tmp);
++        for (k = 0; k < 32; k++)
++            sb[k] = (k < e->nsb) ? tmp[18 * k] : 0.0f;
++        e1d_synth_slot(&e->as[ch], sb, pcm);
++        for (k = 0; k < 32; k++)
++            e->xbl[ch][(e->nas + k) & (RING - 1)] = pcm[k] * e->in_scale;
++    }
++    e->nas += 32;
++}
++
++static void input_frame(E1 *e, const float *pcm)
++{
++    int ch, i;
++    float xs[2][1152];
++    for (i = 0; i < 1152; i++) {
++        for (ch = 0; ch < e->nch; ch++) {
++            float v = pcm[i * e->nch + ch];
++            xs[ch][i] = v * e->in_scale;
++            if (e->dc_on) {
++                float t = v - e->dc_d[ch];
++                e->dc_d[ch] = e->dc_d[ch] + e->dc_alpha * t;
++                v = t;
++            }
++            e->slot[ch][e->nslot] = v;
++            if (e->fxf) {
++                float o = v * e->in_scale;
++                fwrite(&o, 4, 1, e->fxf);
++            }
++        }
++        if (++e->nslot == 32) {
++            as_slot(e);
++            e->nslot = 0;
++        }
++    }
++    for (ch = 0; ch < e->nch; ch++)
++        ref_push(e, ch, xs[ch], 1152);
++    e->nin += 1152;
++}
++
++/*------------------------------------------------------------------*/
++static int e1_cli_on;
++
++void e1_cli(int on)
++{
++    e1_cli_on = on;
++}
++
++E1 *e1_create(int nchan, int samprate, int sr_index, int nsb_limit,
++              int filter_select, float dc_alpha, int short_block_threshold,
++              int model)
++{
++    E1 *e;
++    int ch, i;
++    const char *cs;
++    if (!e1_cli_on && !env_int("HMP3_E1", 0))
++        return NULL;
++    if (nchan < 1 || nchan > 2 || sr_index < 0 || sr_index > 2)
++        return NULL;
++    e = (E1 *) calloc(1, sizeof(E1));
++    if (!e)
++        return NULL;
++    e->nch = nchan;
++    e->sr = samprate;
++    e->sr_index = sr_index;
++    e->nsb = nsb_limit;
++    e->D = env_int("HMP3_E1_D", E1_D);
++    e->Das = E1_DAS;
++    e->kd = env_int("HMP3_E1_KD", 2);
++    e->in_scale = 1.0f / 32768.0f;
++    e->x_scale = (float) env_dbl("HMP3_E1_XSCALE", 1.0 / 32768.0);
++    /* bit weight: calibrated so that -V61 keeps A1's -V61 bitrate on the
++       40 test clips, separately for the stock (A1) and the ZT1.1 model */
++    /* the per-band error map is part of -E1Z (ZT1.1 model); HMP3_E1_BANDS=0
++       gives E1Z without it, =1 adds it to the stock model */
++    e->bands = env_int("HMP3_E1_BANDS", model ? 1 : 0);
++    /* the stock model with the map (HMP3_ZT=0 HMP3_E1_BANDS=1) has no
++       switch and keeps -E1's weight, not calibrated */
++    e->mu = env_dbl("HMP3_E1_MU", model ? (e->bands ? E1ZB_MU : E1_MU_ZT) : E1_MU_A1);
++    e->guard = env_dbl("HMP3_E1_GUARD", 1.25);
++    e->attfrac = env_dbl("HMP3_E1_ATT", 0.5);
++    e->sbt = short_block_threshold;
++    e->trace = env_int("HMP3_E1_TRACE", 0);
++    e->dc_on = (filter_select == 1);
++    e->dc_alpha = dc_alpha;
++    /* bands whose lower edge is below 16 kHz */
++    {
++        const int *t = e1d_sfb_long(sr_index);
++        e->hfband = 0;
++        for (i = 0; i < 22; i++)
++            if (t[i] * (samprate * 0.5) / 576.0 < 16000.0)
++                e->hfband = i + 1;
++    }
++    /* per-band map: Zimtohrli channel -> scalefactor band below hfband */
++    {
++        const int *t = e1d_sfb_long(sr_index);
++        int c, b;
++        for (c = 0; c < E1Z_NCH; c++) {
++            double line = e1z_channel_hz(c) / (samprate * 0.5) * 576.0;
++            e->chan_band[c] = -1;
++            for (b = 0; b < e->hfband; b++)
++                if (line >= t[b] && line < t[b + 1])
++                    e->chan_band[c] = b;
++        }
++    }
++    /* candidates */
++    cs = getenv("HMP3_E1_CAND");
++    if (!cs || !*cs)
++        cs = "-400,-300,-200,-100,0,100,200,300";
++    e->ncand_all = 0;
++    while (*cs && e->ncand_all < MAXCAND) {
++        char *end;
++        long v = strtol(cs, &end, 10);
++        if (end == cs)
++            break;
++        e->cand_all[e->ncand_all++] = (int) v;
++        cs = (*end == ',') ? end + 1 : end;
++    }
++    if (e->ncand_all == 0) {
++        e->cand_all[0] = 0;
++        e->ncand_all = 1;
++    }
++
++    e1z_init();
++    e1d_init();
++    fidct_init();
++    for (ch = 0; ch < nchan; ch++) {
++        e->xbl[ch] = (float *) calloc(RING, sizeof(float));
++        e->ref[ch] = (float *) calloc((size_t) SRING * E1Z_NCH, sizeof(float));
++        e->dis[ch] = (float *) calloc((size_t) SRING * E1Z_NCH, sizeof(float));
++        if (!e->xbl[ch] || !e->ref[ch] || !e->dis[ch]) {
++            e1_free(e);
++            return NULL;
++        }
++        e1d_ch_init(&e->as[ch]);
++        e1d_ch_init(&e->dec[ch]);
++        if (!e1rs_init(&e->rsx[ch], samprate, 48000) || !e1rs_init(&e->rsz[ch], samprate, 48000)) {
++            e1_free(e);
++            return NULL;
++        }
++        e1z_ana_init(&e->zx[ch]);
++        e1z_ana_init(&e->zz[ch]);
++    }
++    /* lookahead the scoring needs, in input samples past the start of the
++       granule being coded: error span, ring-down, 14 steps of NSIM windows,
++       resampler and FIR edges */
++    {
++        double r = samprate / 48000.0;
++        double need = ERRLEN - e->D + (e->kd + 16) * E1Z_STEP * r + 64 + e->Das;
++        e->fifo_frames = (int) ceil(need / 1152.0) + 1;
++        if (e->fifo_frames < 1)
++            e->fifo_frames = 1;
++    }
++    e->fifo = (float *) calloc((size_t) (e->fifo_frames + 1) * 1152 * nchan, sizeof(float));
++    if (!e->fifo) {
++        e1_free(e);
++        return NULL;
++    }
++    /* debug: HMP3_E1_DUMP=prefix writes the decode of the unquantized
++       spectrum (.y0), of the coded one (.yq), both in decoder time, and the
++       band-limited (.z) and DC-filtered (.xf) input, as float32 */
++    cs = getenv("HMP3_E1_DUMP");
++    if (cs && *cs) {
++        char fn[1024];
++        sprintf(fn, "%.900s.y0.f32", cs);
++        e->fy0 = fopen(fn, "wb");
++        sprintf(fn, "%.900s.yq.f32", cs);
++        e->fyq = fopen(fn, "wb");
++        sprintf(fn, "%.900s.z.f32", cs);
++        e->fz = fopen(fn, "wb");
++        sprintf(fn, "%.900s.xf.f32", cs);
++        e->fxf = fopen(fn, "wb");
++        if (!e->fy0 || !e->fyq || !e->fz || !e->fxf) {
++            if (e->fy0) fclose(e->fy0);
++            if (e->fyq) fclose(e->fyq);
++            if (e->fz) fclose(e->fz);
++            if (e->fxf) fclose(e->fxf);
++            e->fy0 = e->fyq = e->fz = e->fxf = NULL;
++        }
++        for (ch = 0; ch < nchan; ch++) {
++            e1d_ch_init(&e->dec0[ch]);
++            e1d_ch_init(&e->decq[ch]);
++        }
++    }
++    return e;
++}
++
++void e1_free(E1 *e)
++{
++    int ch;
++    if (!e)
++        return;
++    for (ch = 0; ch < 2; ch++) {
++        free(e->xbl[ch]);
++        free(e->ref[ch]);
++        free(e->dis[ch]);
++    }
++    free(e->fifo);
++    if (e->fy0) {
++        fclose(e->fy0);
++        fclose(e->fyq);
++        fclose(e->fz);
++        fclose(e->fxf);
++        fprintf(stderr, "\n E1 dump: xr / dequantized scale %.9g\n",
++                e->sc_den > 0 ? e->sc_num / e->sc_den : 0.0);
++    }
++    free(e);
++}
++
++int e1_fifo_frames(const E1 *e)
++{
++    return e->fifo_frames;
++}
++
++/* push one frame of encoder input; returns the frame to encode now, or
++   NULL while the lookahead fills */
++const float *e1_input(E1 *e, const float *pcm)
++{
++    const int fs = 1152 * e->nch;
++    const int nslots = e->fifo_frames + 1;
++    int w = (e->fifo_head + e->fifo_count) % nslots;
++    memcpy(e->fifo + (size_t) w * fs, pcm, sizeof(float) * fs);
++    input_frame(e, pcm);
++    if (e->fifo_count < e->fifo_frames) {
++        e->fifo_count++;
++        return NULL;
++    }
++    {
++        const float *out = e->fifo + (size_t) e->fifo_head * fs;
++        e->fifo_head = (e->fifo_head + 1) % nslots;
++        return out;
++    }
++}
++
++/*------------------------------------------------------------------*/
++static void spectrum_dq(E1 *e, const int ix[2][576], const unsigned char signx[2][576],
++                        const GR gr[2], const SCALEFACT sf[2], int ms, float out[2][576])
++{
++    int ch, i;
++    for (ch = 0; ch < e->nch; ch++)
++        e1d_dequant(ix[ch], signx[ch], &gr[ch], &sf[ch], e->sr_index, out[ch]);
++    if (ms && e->nch == 2) {
++        const float r = 0.70710678118654752f;
++        for (i = 0; i < 576; i++) {
++            float m = out[0][i], s = out[1][i];
++            out[0][i] = (m + s) * r;
++            out[1][i] = (m - s) * r;
++        }
++    }
++}
++
++static float xbl_at(E1 *e, int ch, long long n)
++{
++    long long j = n + e->Das;
++    if (n < 0 || j >= e->nas)
++        return 0.0f;
++    return e->xbl[ch][j & (RING - 1)];
++}
++
++/* NSIM loss over cells [t0, t1] of channel ch; the distorted steps are the
++   committed ring below ndis, nw new steps from ndis on, and the reference
++   above that */
++static double loss_cells(E1 *e, int ch, const float *newst, int nw, long long t0, long long t1,
++                         double *chan_sum)
++{
++    static float A[E1Z_MAXWIN * E1Z_NCH], B[E1Z_MAXWIN * E1Z_NCH];
++    long long tf = t0 - 14, t;
++    if (tf < 0)
++        tf = 0;
++    if (t1 > e->nref - 1) {
++        t1 = e->nref - 1;
++        if (newst)
++            e->ntrunc++;
++    }
++    if (t1 < t0)
++        return 0.0;
++    if (t1 - tf + 1 > E1Z_MAXWIN)
++        t1 = tf + E1Z_MAXWIN - 1;
++    for (t = tf; t <= t1; t++) {
++        const float *r = e->ref[ch] + (size_t) (t & (SRING - 1)) * E1Z_NCH;
++        const float *d;
++        if (t < e->ndis)
++            d = e->dis[ch] + (size_t) (t & (SRING - 1)) * E1Z_NCH;
++        else if (t < e->ndis + nw)
++            d = newst + (size_t) (t - e->ndis) * E1Z_NCH;
++        else
++            d = r;
++        memcpy(A + (t - tf) * E1Z_NCH, r, sizeof(float) * E1Z_NCH);
++        memcpy(B + (t - tf) * E1Z_NCH, d, sizeof(float) * E1Z_NCH);
++    }
++    return e1z_nsim_local(A, B, (int) tf, (int) t0, (int) t1, NULL, chan_sum);
++}
++
++static void finalize_cells(E1 *e)
++{
++    int ch;
++    long long t0 = e->nfin, t1 = e->ndis - 1;
++    if (t1 > e->nref - 1)
++        t1 = e->nref - 1;
++    while (t0 <= t1) {
++        long long tb = t0 + 40 < t1 ? t0 + 40 : t1;
++        for (ch = 0; ch < e->nch; ch++)
++            e->csum += loss_cells(e, ch, NULL, 0, t0, tb, NULL);
++        e->ccount += (double) (tb - t0 + 1) * E1Z_NCH * e->nch;
++        t0 = tb + 1;
++    }
++    e->nfin = t0;
++}
++
++static double dbar(const E1 *e)
++{
++    const double prior = 6.5e-4, np = 2.0 * 85 * E1Z_NCH * 2;
++    return (e->csum + prior * np) / (e->ccount + np);
++}
++
++/*------------------------------------------------------------------*/
++void e1_granule_begin(E1 *e, const float X[2][576], const GR gr[2],
++                      int att_cur, int att_next)
++{
++    int ch, k;
++    for (ch = 0; ch < e->nch; ch++)
++        memcpy(e->X[ch], X[ch], sizeof(float) * 576);
++    e->bt = gr[0].block_type;
++    /* transient protection: short/start/stop granules, the long granule
++       after a stop, and long granules next to an attack that stayed below
++       the short block threshold */
++    e->prot = (gr[0].block_type != 0) || (gr[0].block_type_prev != 0)
++        || (att_cur > e->attfrac * e->sbt) || (att_next > e->attfrac * e->sbt);
++    e->ncand = 0;
++    if (gr[0].block_type == 2) {
++        e->cand[e->ncand++] = 0;       /* short: never searched */
++    } else {
++        /* the stock try (0) first: the others are compared against it */
++        e->cand[e->ncand++] = 0;
++        for (k = 0; k < e->ncand_all; k++) {
++            int d = e->cand_all[k];
++            if (d == 0 || (e->prot && d > 0))
++                continue;               /* transients only get more bits */
++            e->cand[e->ncand++] = d;
++        }
++    }
++    for (k = 0; k < MAXCAND; k++)
++        e->scored[k] = 0;
++    for (k = 0; k < e->ncand; k++)
++        e->pos[k] = e->cand[k] > 0;
++    e->kmix = -1;
++    e->best = -1;
++    e->ngr++;
++    if (e->prot)
++        e->nprot++;
++    if (e->ncand > 1) {
++        e->nsearch++;
++        base_prepare(e);
++    }
++}
++
++int e1_candidates(E1 *e, int *offsets, int max, int *hfband)
++{
++    int k;
++    for (k = 0; k < e->ncand && k < max; k++)
++        offsets[k] = e->cand[k];
++    *hfband = e->hfband;
++    return e->ncand;
++}
++
++static unsigned int active_bands(E1 *e, const int ix[576], int bt)
++{
++    const int *t = e1d_sfb_long(e->sr_index);
++    unsigned int m = 0;
++    int b, i;
++    if (bt == 2)
++        return 0;
++    for (b = 0; b < e->hfband && b < 22; b++)
++        for (i = t[b]; i < t[b + 1]; i++)
++            if (ix[i]) {
++                m |= 1u << b;
++                break;
++            }
++    return m;
++}
++
++/* part 2 bits: smallest MPEG-1 scalefac_compress that holds the values */
++static int sf_bits(const GR *gr, const SCALEFACT *sf)
++{
++    static const int s1[16] = { 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4 };
++    static const int s2[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3 };
++    int m1 = 0, m2 = 0, b, w, c, best = 1 << 30;
++    if (!gr->aux_not_null)
++        return 0;
++    if (gr->block_type == 2) {
++        for (w = 0; w < 3; w++)
++            for (b = 0; b < 12; b++) {
++                if (b < 6) {
++                    if (sf->s[w][b] > m1)
++                        m1 = sf->s[w][b];
++                } else if (sf->s[w][b] > m2)
++                    m2 = sf->s[w][b];
++            }
++    } else {
++        for (b = 0; b < 21; b++) {
++            if (b < 11) {
++                if (sf->l[b] > m1)
++                    m1 = sf->l[b];
++            } else if (sf->l[b] > m2)
++                m2 = sf->l[b];
++        }
++    }
++    for (c = 0; c < 16; c++) {
++        int bits;
++        if (m1 >= (1 << s1[c]) || m2 >= (1 << s2[c]))
++            continue;
++        bits = (gr->block_type == 2) ? 18 * (s1[c] + s2[c]) : 11 * s1[c] + 10 * s2[c];
++        if (bits < best)
++            best = bits;
++    }
++    return best == (1 << 30) ? 74 : best;
++}
++
++/* Per granule, the part of the distorted signal no try can change: the
++   delayed-band-limited input plus the decoded error tails of the committed
++   granules, taken through the committed resampler and FIR/resonator state
++   (filtered samples sig_base). A try only adds its own error, which goes
++   through zero-state copies of the same linear stages; the rotators, which
++   are not linear in energy, then run on the sum. */
++static void base_prepare(E1 *e)
++{
++    static const float zero[576] = { 0 };
++    static float tail[ERRLEN], zb[ERRLEN + 4096], z48[(ERRLEN + 4096) * 2];
++    long long n0 = 576 * e->g - e->D;
++    int ch, i;
++    e->L = ERRLEN + (int) ((e->kd + 1) * E1Z_STEP * (e->sr / 48000.0)) + 64;
++    for (ch = 0; ch < e->nch; ch++) {
++        E1DecCh dc = e->dec[ch];
++        E1Rs rs = e->rsz[ch];
++        E1ZAna an = e->zz[ch];
++        int nz = 0, m;
++        e1d_granule(&dc, zero, 0, e->nsb, tail);
++        e1d_granule(&dc, zero, 0, e->nsb, tail + 576);
++        e1d_granule(&dc, zero, 0, e->nsb, tail + 1152);
++        e->nskip = 0;
++        for (i = 0; i < e->L; i++) {
++            long long n = n0 + i;
++            if (n < 0) {
++                e->nskip++;
++                continue;
++            }
++            zb[nz++] = xbl_at(e, ch, n) + (i < ERRLEN ? tail[i] : 0.0f);
++        }
++        m = e1rs_push(&rs, zb, nz, z48);
++        e->mbase = e1z_fir_push(&an, z48, m, e->sigb[ch]);
++    }
++}
++
++double e1_score(E1 *e, int k, const int ix[2][576], const unsigned char signx[2][576],
++                const GR gr[2], const SCALEFACT sf[2], int ms)
++{
++    int bits = 0;
++    float dq[2][576], dX[576];
++    static float err[ERRLEN + 32], r48[(ERRLEN + 64) * 2], sig[ERRLEN * 4 + 8192];
++    static float st[16 * E1Z_NCH];
++    static const float zero[576] = { 0 };
++    int ch, i;
++    double Dl = 0.0;
++    for (ch = 0; ch < e->nch; ch++)
++        bits += gr[ch].aux_bits + sf_bits(&gr[ch], &sf[ch]);
++    e->bits[k] = bits;
++    e->act[k][0] = active_bands(e, ix[0], e->bt);
++    e->act[k][1] = (e->nch == 2) ? active_bands(e, ix[1], e->bt) : 0;
++    /* hole guard: a try with fewer bits may not empty a band below 16 kHz
++       that the stock try (scored first) codes; such tries are not scored */
++    if (k > 0 && e->cand[0] == 0 && e->scored[0] && e->pos[k]
++        && ((e->act[0][0] & ~e->act[k][0]) || (e->act[0][1] & ~e->act[k][1]))) {
++        e->nhole++;
++        e->J[k] = 1e300;
++        return e->J[k];
++    }
++
++    if (e->bands) {
++        /* bits per band: Huffman bits in the tables the allocator chose,
++           plus the band's scalefactor length */
++        int b, c;
++        for (b = 0; b < 22; b++)
++            e->bb[k][b] = 0;
++        for (c = 0; c < E1Z_NCH; c++)
++            e->lc[k][c] = 0.0;
++        for (ch = 0; ch < e->nch; ch++) {
++            int hb[22];
++            if (gr[ch].block_type == 2 || !gr[ch].aux_not_null)
++                continue;
++            L3_huff_band_bits(&gr[ch], ix[ch], e1d_sfb_long(e->sr_index), hb);
++            if (e->trace) {
++                int sum = 0;
++                for (b = 0; b < 22; b++)
++                    sum += hb[b];
++                if (sum != gr[ch].aux_bits)
++                    fprintf(stderr, "band bits %d != huff bits %d\n", sum, gr[ch].aux_bits);
++            }
++            sf_band_bits(&gr[ch], &sf[ch], hb);
++            for (b = 0; b < 22; b++)
++                e->bb[k][b] += hb[b];
++        }
++    }
++
++    spectrum_dq(e, ix, signx, gr, sf, ms, dq);
++    for (ch = 0; ch < e->nch; ch++) {
++        E1DecCh dz;
++        E1Rs rs = e->rsz[ch];
++        E1ZAna an = e->zz[ch];
++        int m, mf, ns, ne;
++        for (i = 0; i < 576; i++)
++            dX[i] = dq[ch][i] - e->X[ch][i] * e->x_scale;
++        /* this try's error alone, from zero decoder state */
++        e1d_ch_init(&dz);
++        e1d_granule(&dz, dX, e->bt, e->nsb, err);
++        e1d_granule(&dz, zero, 0, e->nsb, err + 576);
++        e1d_granule(&dz, zero, 0, e->nsb, err + 1152);
++        for (i = ERRLEN; i < ERRLEN + 32; i++)
++            err[i] = 0.0f;
++        ne = ERRLEN + 32 - e->nskip;    /* samples at n >= 0 */
++        if (ne < 0)
++            ne = 0;
++        /* resampler and FIR with the committed counters, zeroed memory */
++        memset(rs.ring, 0, sizeof(rs.ring));
++        m = e1rs_push(&rs, err + (ERRLEN + 32 - ne), ne, r48);
++        memset(an.fir, 0, sizeof(an.fir));
++        an.res0 = an.res1 = 0.0f;
++        if (m > e->mbase)
++            m = e->mbase;
++        mf = e1z_fir_push(&an, r48, m, sig);
++        /* 32 more zero inputs clear the FIR window, then resonator only */
++        if (mf < e->mbase) {
++            int extra = e->mbase - mf > 32 ? 32 : e->mbase - mf;
++            mf += e1z_fir_push(&an, zero, extra, sig + mf);
++        }
++        if (mf < e->mbase) {
++            e1z_res_tail(&an, e->mbase - mf, sig + mf);
++            mf = e->mbase;
++        }
++        for (i = 0; i < e->mbase; i++)
++            sig[i] += e->sigb[ch][i];
++        an = e->zz[ch];
++        ns = e1z_rot_push(&an, sig, e->mbase, st);
++        Dl += loss_cells(e, ch, st, ns, e->ndis, e->ndis + ns - 1 + 14,
++                         e->bands ? e->lc[k] : NULL);
++    }
++    e->Dl[k] = Dl;
++    e->J[k] = Dl / dbar(e) + e->mu * bits;
++    e->scored[k] = 1;
++    return e->J[k];
++}
++
++/* part 2 bits per band: the slen of the band's group in the smallest
++   scalefac_compress that holds the values (long blocks) */
++static void sf_band_bits(const GR *gr, const SCALEFACT *sf, int hb[22])
++{
++    static const int s1[16] = { 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4 };
++    static const int s2[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3 };
++    int m1 = 0, m2 = 0, b, c, best = -1, bestbits = 1 << 30;
++    for (b = 0; b < 21; b++) {
++        if (b < 11) {
++            if (sf->l[b] > m1)
++                m1 = sf->l[b];
++        } else if (sf->l[b] > m2)
++            m2 = sf->l[b];
++    }
++    for (c = 0; c < 16; c++) {
++        int bits;
++        if (m1 >= (1 << s1[c]) || m2 >= (1 << s2[c]))
++            continue;
++        bits = 11 * s1[c] + 10 * s2[c];
++        if (bits < bestbits) {
++            bestbits = bits;
++            best = c;
++        }
++    }
++    if (best < 0)
++        best = 15;
++    (void) gr;
++    for (b = 0; b < 21; b++)
++        hb[b] += (b < 11) ? s1[best] : s2[best];
++}
++
++/* The per-band error map: for each band below 16 kHz, the uniform try
++   whose loss in that band's Zimtohrli channels plus mu x that band's bits
++   is lowest; their offsets together make one more try. Returns its index
++   (the caller quantizes with offsets[] and scores it with e1_score), or -1
++   when there is none (map off, no search, or the mix equals a uniform try). */
++int e1_mix(E1 *e, int offsets[22])
++{
++    double Lb[MAXCAND][22];
++    int k, b, c, n = 0, allsame = 1;
++    const double inv = 1.0 / dbar(e);
++    if (!e->bands || e->ncand < 2 || e->ncand >= MAXCAND)
++        return -1;
++    for (k = 0; k < e->ncand; k++) {
++        if (!e->scored[k])
++            continue;
++        n++;
++        for (b = 0; b < 22; b++)
++            Lb[k][b] = 0.0;
++        for (c = 0; c < E1Z_NCH; c++)
++            if (e->chan_band[c] >= 0)
++                Lb[k][e->chan_band[c]] += e->lc[k][c];
++    }
++    if (n < 2)
++        return -1;
++    for (b = 0; b < 22; b++)
++        offsets[b] = 0;
++    for (b = 0; b < e->hfband && b < 22; b++) {
++        int kb = -1;
++        double jb = 0.0;
++        for (k = 0; k < e->ncand; k++) {
++            double j;
++            if (!e->scored[k])
++                continue;
++            j = Lb[k][b] * inv + e->mu * e->bb[k][b];
++            if (kb < 0 || j < jb) {
++                kb = k;
++                jb = j;
++            }
++        }
++        offsets[b] = e->cand[kb];
++        if (b > 0 && offsets[b] != offsets[0])
++            allsame = 0;
++    }
++    if (allsame) {
++        e->nmix_same++;
++        return -1;
++    }
++    e->kmix = e->ncand;
++    e->cand[e->kmix] = 0;       /* not a uniform offset; see mixoff */
++    e->pos[e->kmix] = 0;
++    for (b = 0; b < 22; b++) {
++        e->mixoff[b] = offsets[b];
++        if (offsets[b] > 0)
++            e->pos[e->kmix] = 1;
++    }
++    e->scored[e->kmix] = 0;
++    e->ncand++;
++    e->nmix_built++;
++    return e->kmix;
++}
++
++int e1_choice(E1 *e)
++{
++    int k, k0 = -1, best = -1;
++    if (e->cand[0] == 0 && e->scored[0])
++        k0 = 0;                 /* the stock try is always scored first */
++    for (k = 0; k < e->ncand; k++) {
++        if (!e->scored[k])
++            continue;
++        if (k0 >= 0 && e->pos[k]) {
++            /* fewer bits than stock somewhere: local Zimtohrli loss guard */
++            if (e->Dl[k] > e->guard * e->Dl[k0]) {
++                e->nguard++;
++                continue;
++            }
++        }
++        if (best < 0 || e->J[k] < e->J[best])
++            best = k;
++    }
++    if (best < 0)
++        best = (k0 >= 0) ? k0 : 0;
++    e->best = best;
++    if (e->kmix >= 0 && best == e->kmix)
++        e->nmix_chosen++;
++    if (e->trace) {
++        fprintf(stderr, "g%ld bt%d prot%d dbar %.3g:", (long) e->g, e->bt, e->prot, dbar(e));
++        for (k = 0; k < e->ncand; k++)
++            fprintf(stderr, " [%s%d b%d D%.2f J%.1f]%s", k == e->kmix ? "mix:" : "",
++                    k == e->kmix ? 0 : e->cand[k], e->bits[k], e->Dl[k],
++                    e->J[k], k == best ? "*" : "");
++        fprintf(stderr, "\n");
++    }
++    return best;
++}
++
++void e1_granule_commit(E1 *e, const int ix[2][576], const unsigned char signx[2][576],
++                       const GR gr[2], const SCALEFACT sf[2], int ms)
++{
++    float dq[2][576], dX[576], blk[576];
++    float zb[576], z48[576 * 2 + 64], st[4 * E1Z_NCH];
++    int ch, i, k, ns = 0;
++    long long n0 = 576 * e->g - e->D;
++    spectrum_dq(e, ix, signx, gr, sf, ms, dq);
++    for (ch = 0; ch < e->nch; ch++) {
++        int nz = 0, m;
++        for (i = 0; i < 576; i++)
++            dX[i] = dq[ch][i] - e->X[ch][i] * e->x_scale;
++        e1d_granule(&e->dec[ch], dX, e->bt, e->nsb, blk);
++        for (i = 0; i < 576; i++) {
++            long long n = n0 + i;
++            if (n < 0)
++                continue;
++            zb[nz++] = xbl_at(e, ch, n) + blk[i];
++        }
++        m = e1rs_push(&e->rsz[ch], zb, nz, z48);
++        ns = e1z_ana_push(&e->zz[ch], z48, m, st);
++        for (k = 0; k < ns; k++)
++            memcpy(e->dis[ch] + (size_t) ((e->ndis + k) & (SRING - 1)) * E1Z_NCH,
++                   st + k * E1Z_NCH, sizeof(float) * E1Z_NCH);
++    }
++    e->ndis += ns;
++    finalize_cells(e);
++    if (e->fy0) {
++        float y0[2][576], yq[2][576];
++        float xs[576];
++        for (ch = 0; ch < e->nch; ch++) {
++            for (i = 0; i < 576; i++) {
++                xs[i] = e->X[ch][i] * e->x_scale;
++                if (dq[ch][i] != 0.0f && fabsf(dq[ch][i]) > 1e-3f) {
++                    e->sc_num += (double) e->X[ch][i] * dq[ch][i];
++                    e->sc_den += (double) dq[ch][i] * dq[ch][i];
++                }
++            }
++            e1d_granule(&e->dec0[ch], xs, e->bt, e->nsb, y0[ch]);
++            e1d_granule(&e->decq[ch], dq[ch], e->bt, e->nsb, yq[ch]);
++        }
++        for (i = 0; i < 576; i++)
++            for (ch = 0; ch < e->nch; ch++) {
++                long long n = n0 + i;
++                fwrite(&y0[ch][i], 4, 1, e->fy0);
++                fwrite(&yq[ch][i], 4, 1, e->fyq);
++                if (n >= 0) {
++                    float zz = xbl_at(e, ch, n);
++                    fwrite(&zz, 4, 1, e->fz);
++                }
++            }
++    }
++    if (e->best >= 0 && e->best != e->kmix) {
++        int d = e->cand[e->best], idx = 0;
++        for (k = 0; k < e->ncand_all; k++)
++            if (e->cand_all[k] == d)
++                idx = k;
++        e->hist[idx]++;
++    }
++    if (e->best >= 0 && e->cand[0] == 0 && e->scored[0]) {
++        e->bits_sum += e->bits[e->best];
++        e->bits0_sum += e->bits[0];
++    }
++    e->g++;
++}
++
++void e1_print_stats(E1 *e, void *file)
++{
++    FILE *f = (FILE *) file;
++    int k;
++    if (!e || !f)
++        return;
++    fprintf(f, "\n E1: %ld granules, %ld searched, %ld transient-protected, "
++            "guard %ld, hole %ld, est. distance %.6g",
++            (long) e->ngr, (long) e->nsearch, (long) e->nprot, (long) e->nguard, (long) e->nhole,
++            e->ccount > 0 ? e->csum / e->ccount : 0.0);
++    fprintf(f, "\n E1: truncated scoring windows %ld, lookahead %d frames", (long) e->ntrunc, e->fifo_frames);
++    fprintf(f, "\n E1: offsets");
++    for (k = 0; k < e->ncand_all; k++)
++        fprintf(f, " %d:%ld", e->cand_all[k], (long) e->hist[k]);
++    if (e->bits0_sum > 0)
++        fprintf(f, "\n E1: bits of chosen tries / stock tries %.4f", e->bits_sum / e->bits0_sum);
++    if (e->bands)
++        fprintf(f, "\n E1: per-band mixed try built %ld (same as a uniform try %ld), chosen %ld",
++                (long) e->nmix_built, (long) e->nmix_same, (long) e->nmix_chosen);
++}
+diff --git a/hmp3/src/e1dec.c b/hmp3/src/e1dec.c
+new file mode 100644
+index 0000000..1de1946
+--- /dev/null
++++ b/hmp3/src/e1dec.c
+@@ -0,0 +1,449 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  created: in-encoder MP3 decoder and 48 kHz resampler
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * e1dec.c - the parts of an MPEG-1 Layer III decoder that E1 needs inside
++ * the encoder (dequantization, alias reduction, IMDCT with the four block
++ * windows, overlap, frequency inversion, polyphase synthesis), and a
++ * rational resampler matching scipy.signal.resample_poly (Kaiser beta 5,
++ * half length 10 * max(up, down)), used to bring 32/44.1 kHz to 48 kHz for
++ * Zimtohrli.
++ *
++ * The synthesis window is the standard one: its integer form (window
++ * * 2^16, 257 values, the rest by symmetry) was recovered by probing this
++ * encoder's own analysis filterbank (sbt.c) with impulses.
++ */
++#include <string.h>
++#include <math.h>
++#include <stdlib.h>
++#include "e1.h"
++
++#define E1_PI 3.14159265358979323846
++
++static const int enwin[257] = {
++#include "e1win.h"
++};
++
++static float D[512];                    /* synthesis window */
++static float Nmat[64][32];              /* synthesis matrixing */
++static float imdct_l[36][18];           /* long IMDCT cos table */
++static float imdct_s[12][6];            /* short IMDCT cos table */
++static float winl[4][36];               /* block windows (2: unused) */
++static float wins[12];                  /* short window */
++static float cs[8], ca[8];              /* alias reduction */
++static float pow43[8207];
++static int dec_ready;
++
++static const int sfb_l[3][23] = {
++    {0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162, 196, 238, 288, 342, 418, 576},
++    {0, 4, 8, 12, 16, 20, 24, 30, 36, 42, 50, 60, 72, 88, 106, 128, 156, 190, 230, 276, 330, 384, 576},
++    {0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 54, 66, 82, 102, 126, 156, 194, 240, 296, 364, 448, 550, 576}
++};
++static const int sfb_s[3][14] = {
++    {0, 4, 8, 12, 16, 22, 30, 40, 52, 66, 84, 106, 136, 192},
++    {0, 4, 8, 12, 16, 22, 28, 38, 50, 64, 80, 100, 126, 192},
++    {0, 4, 8, 12, 16, 22, 30, 42, 58, 78, 104, 138, 180, 192}
++};
++static const int pretab[22] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0 };
++
++const int *e1d_sfb_long ( int sr_index )
++{
++    return sfb_l[sr_index];
++}
++
++void e1d_init(void)
++{
++    int i, k;
++    static const double Ci[8] = { -0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037 };
++    if (dec_ready)
++        return;
++    for (i = 0; i < 257; i++) {
++        double v = enwin[i] / 65536.0;
++        D[i] = (float) v;
++        if (i > 0 && i < 256)
++            D[512 - i] = (float) ((i & 63) ? -v : v);
++    }
++    for (i = 0; i < 64; i++)
++        for (k = 0; k < 32; k++)
++            Nmat[i][k] = (float) cos((16 + i) * (2 * k + 1) * E1_PI / 64.0);
++    for (i = 0; i < 36; i++)
++        for (k = 0; k < 18; k++)
++            imdct_l[i][k] = (float) cos(E1_PI / 72.0 * (2 * i + 1 + 18) * (2 * k + 1));
++    for (i = 0; i < 12; i++)
++        for (k = 0; k < 6; k++)
++            imdct_s[i][k] = (float) cos(E1_PI / 24.0 * (2 * i + 1 + 6) * (2 * k + 1));
++    for (i = 0; i < 36; i++)
++        winl[0][i] = (float) sin(E1_PI / 36.0 * (i + 0.5));
++    for (i = 0; i < 18; i++)
++        winl[1][i] = winl[0][i];
++    for (i = 18; i < 24; i++)
++        winl[1][i] = 1.0f;
++    for (i = 24; i < 30; i++)
++        winl[1][i] = (float) sin(E1_PI / 12.0 * (i - 18 + 0.5));
++    for (i = 30; i < 36; i++)
++        winl[1][i] = 0.0f;
++    for (i = 0; i < 6; i++)
++        winl[3][i] = 0.0f;
++    for (i = 6; i < 12; i++)
++        winl[3][i] = (float) sin(E1_PI / 12.0 * (i - 6 + 0.5));
++    for (i = 12; i < 18; i++)
++        winl[3][i] = 1.0f;
++    for (i = 18; i < 36; i++)
++        winl[3][i] = winl[0][i];
++    for (i = 0; i < 12; i++)
++        wins[i] = (float) sin(E1_PI / 12.0 * (i + 0.5));
++    for (i = 0; i < 8; i++) {
++        double sq = sqrt(1.0 + Ci[i] * Ci[i]);
++        cs[i] = (float) (1.0 / sq);
++        ca[i] = (float) (Ci[i] / sq);
++    }
++    for (i = 0; i < 8207; i++)
++        pow43[i] = (float) pow((double) i, 4.0 / 3.0);
++    dec_ready = 1;
++}
++
++void e1d_ch_init(E1DecCh *d)
++{
++    memset(d, 0, sizeof(*d));
++}
++
++/* 2^(q4 / 4), exactly as a double rounded once to float (no pow()) */
++static float step4(int q4)
++{
++    static const double frac[4] = {
++        1.0, 1.18920711500272106672, 1.41421356237309504880, 1.68179283050742908606
++    };
++    int hi = (q4 >= 0) ? q4 / 4 : -((-q4 + 3) / 4);    /* floor(q4 / 4) */
++    return (float) ldexp(frac[q4 - 4 * hi], hi);
++}
++
++/*------------------------------------------------------------------*/
++void e1d_dequant(const int ix[576], const unsigned char signx[576],
++                 const GR *gr, const SCALEFACT *sf, int sr_index, float out[576])
++{
++    int b, i, k, w;
++    const int sfm4 = gr->scalefac_scale ? 4 : 2;        /* scalefactor step, quarters */
++    memset(out, 0, sizeof(float) * 576);
++    if (gr->block_type != 2) {
++        const int *t = sfb_l[sr_index];
++        for (b = 0; b < 22; b++) {
++            const int q4 = (gr->global_gain - 210)
++                - sfm4 * ((b < 21 ? sf->l[b] : 0) + gr->preflag * pretab[b]);
++            const float step = step4(q4);
++            for (i = t[b]; i < t[b + 1]; i++) {
++                int q = ix[i];
++                float v;
++                if (q == 0)
++                    continue;
++                if (q > 8206)
++                    q = 8206;
++                v = pow43[q] * step;
++                out[i] = signx[i] ? -v : v;
++            }
++        }
++    } else {
++        /* bitstream order: band, window, line -> [3][192] */
++        const int *t = sfb_s[sr_index];
++        k = 0;
++        for (b = 0; b < 13; b++) {
++            for (w = 0; w < 3; w++) {
++                const int q4 = (gr->global_gain - 210 - 8 * gr->subblock_gain[w])
++                    - sfm4 * (b < 12 ? sf->s[w][b] : 0);
++                const float step = step4(q4);
++                for (i = t[b]; i < t[b + 1]; i++, k++) {
++                    int q = ix[k];
++                    float v;
++                    if (q == 0)
++                        continue;
++                    if (q > 8206)
++                        q = 8206;
++                    v = pow43[q] * step;
++                    out[w * 192 + i] = signx[k] ? -v : v;
++                }
++            }
++        }
++    }
++}
++
++/*------------------------------------------------------------------*/
++void e1d_synth_slot(E1DecCh *d, const float sb[32], float pcm[32])
++{
++    int i, j, k;
++    float *v = d->v;
++    int off = d->voff = (d->voff - 64) & 1023;
++    for (i = 0; i < 64; i++) {
++        float s = 0.0f;
++        const float *n = Nmat[i];
++        for (k = 0; k < 32; k++)
++            s += n[k] * sb[k];
++        v[(off + i) & 1023] = s;
++    }
++    for (j = 0; j < 32; j++) {
++        float s = 0.0f;
++        for (i = 0; i < 8; i++) {
++            /* U[64i + j] = V[128i + j], U[64i + 32 + j] = V[128i + 96 + j] */
++            s += v[(off + 128 * i + j) & 1023] * D[64 * i + j];
++            s += v[(off + 128 * i + 96 + j) & 1023] * D[64 * i + 32 + j];
++        }
++        pcm[j] = s;
++    }
++}
++
++/*------------------------------------------------------------------*/
++void e1d_granule(E1DecCh *d, const float *X, int block_type, int nsb, float out[576])
++{
++    float x[576];
++    float res[32][18];
++    int sb, i, k, w, nproc;
++
++    memcpy(x, X, sizeof(x));
++    nproc = nsb + 1;
++    if (nproc > 32)
++        nproc = 32;
++    if (block_type != 2) {
++        /* alias reduction on all 31 boundaries (as ffmpeg) */
++        for (sb = 1; sb < 32; sb++) {
++            float *lo = x + 18 * sb - 1, *hi = x + 18 * sb;
++            for (i = 0; i < 8; i++) {
++                float a = lo[-i], b = hi[i];
++                lo[-i] = a * cs[i] - b * ca[i];
++                hi[i] = b * cs[i] + a * ca[i];
++            }
++        }
++        for (sb = 0; sb < 32; sb++) {
++            float z[36];
++            const float *c = x + 18 * sb;
++            int nz = 0;
++            if (sb >= nproc) {
++                for (i = 0; i < 18; i++) {
++                    res[sb][i] = d->ov[sb][i];
++                    d->ov[sb][i] = 0.0f;
++                }
++                continue;
++            }
++            for (k = 0; k < 18; k++)
++                nz |= (c[k] != 0.0f);
++            if (!nz) {
++                for (i = 0; i < 36; i++)
++                    z[i] = 0.0f;
++            } else {
++                for (i = 0; i < 36; i++) {
++                    float s = 0.0f;
++                    for (k = 0; k < 18; k++)
++                        s += imdct_l[i][k] * c[k];
++                    z[i] = s * winl[block_type][i];
++                }
++            }
++            for (i = 0; i < 18; i++) {
++                res[sb][i] = z[i] + d->ov[sb][i];
++                d->ov[sb][i] = z[i + 18];
++            }
++        }
++    } else {
++        for (sb = 0; sb < 32; sb++) {
++            float z[36];
++            for (i = 0; i < 36; i++)
++                z[i] = 0.0f;
++            if (sb < nproc) {
++                for (w = 0; w < 3; w++) {
++                    const float *c = x + 192 * w + 6 * sb;
++                    for (i = 0; i < 12; i++) {
++                        float s = 0.0f;
++                        for (k = 0; k < 6; k++)
++                            s += imdct_s[i][k] * c[k];
++                        z[6 + 6 * w + i] += s * wins[i];
++                    }
++                }
++            }
++            for (i = 0; i < 18; i++) {
++                res[sb][i] = z[i] + d->ov[sb][i];
++                d->ov[sb][i] = z[i + 18];
++            }
++        }
++    }
++    /* frequency inversion */
++    for (sb = 1; sb < 32; sb += 2)
++        for (i = 1; i < 18; i += 2)
++            res[sb][i] = -res[sb][i];
++    for (i = 0; i < 18; i++) {
++        float s[32];
++        for (sb = 0; sb < 32; sb++)
++            s[sb] = res[sb][i];
++        e1d_synth_slot(d, s, out + 32 * i);
++    }
++}
++
++/*------------------------------------------------------------------*/
++/* resampler */
++typedef struct
++{
++    int up, down, half, ntap;
++    float *H;
++} RsTab;
++static RsTab rstab[4];
++static int nrstab;
++
++static double bessel_i0(double x)
++{
++    double s = 1.0, t = 1.0, q = x * x / 4.0;
++    int k;
++    for (k = 1; k < 200; k++) {
++        t *= q / ((double) k * k);
++        s += t;
++        if (t < 1e-17 * s)
++            break;
++    }
++    return s;
++}
++
++static int gcd(int a, int b)
++{
++    while (b) {
++        int t = a % b;
++        a = b;
++        b = t;
++    }
++    return a;
++}
++
++static const float *rs_table(int up, int down, int *half_out, int *ntap_out)
++{
++    int i, r, j, half, N, ntap;
++    double *h, sum, fc, beta = 5.0, i0b;
++    float *H;
++    for (i = 0; i < nrstab; i++)
++        if (rstab[i].up == up && rstab[i].down == down) {
++            *half_out = rstab[i].half;
++            *ntap_out = rstab[i].ntap;
++            return rstab[i].H;
++        }
++    if (nrstab >= 4)
++        return NULL;
++    half = 10 * (up > down ? up : down);
++    N = 2 * half + 1;
++    fc = 1.0 / (up > down ? up : down);         /* firwin cutoff, x Nyquist */
++    h = (double *) malloc(sizeof(double) * N);
++    if (!h)
++        return NULL;
++    i0b = bessel_i0(beta);
++    sum = 0.0;
++    for (i = 0; i < N; i++) {
++        double m = i - 0.5 * (N - 1);
++        double xx = fc * m;
++        double sinc = (xx == 0.0) ? 1.0 : sin(E1_PI * xx) / (E1_PI * xx);
++        double rr = 2.0 * i / (N - 1) - 1.0;
++        double win = bessel_i0(beta * sqrt(1.0 - rr * rr > 0.0 ? 1.0 - rr * rr : 0.0)) / i0b;
++        h[i] = fc * sinc * win;
++        sum += h[i];
++    }
++    ntap = (2 * half) / up + 1;
++    H = (float *) calloc((size_t) up * ntap, sizeof(float));
++    if (!H) {
++        free(h);
++        return NULL;
++    }
++    for (r = 0; r < up; r++)
++        for (j = 0; j < ntap; j++) {
++            int idx = r + j * up;
++            H[r * ntap + j] = (idx < N) ? (float) (up * h[idx] / sum) : 0.0f;
++        }
++    free(h);
++    rstab[nrstab].up = up;
++    rstab[nrstab].down = down;
++    rstab[nrstab].half = half;
++    rstab[nrstab].ntap = ntap;
++    rstab[nrstab].H = H;
++    nrstab++;
++    *half_out = half;
++    *ntap_out = ntap;
++    return H;
++}
++
++int e1rs_init(E1Rs *r, int in_rate, int out_rate)
++{
++    int g = gcd(in_rate, out_rate);
++    memset(r, 0, sizeof(*r));
++    r->up = out_rate / g;
++    r->down = in_rate / g;
++    if (r->up == 1 && r->down == 1) {
++        r->H = NULL;
++        return 1;
++    }
++    r->H = rs_table(r->up, r->down, &r->half, &r->ntap);
++    if (!r->H || r->ntap > 32)
++        return 0;
++    return 1;
++}
++
++int e1rs_push(E1Rs *r, const float *x, int n, float *out)
++{
++    int k, no = 0;
++    if (!r->H) {                        /* same rate */
++        memcpy(out, x, sizeof(float) * n);
++        r->nin += n;
++        r->nout += n;
++        return n;
++    }
++    for (k = 0; k < n; k++) {
++        r->ring[r->rw] = r->ring[r->rw + 32] = x[k];
++        r->rw = (r->rw + 1) & 31;
++        r->nin++;
++        for (;;) {
++            /* output m needs inputs up to nmax = floor((m*down + half)/up) */
++            long long base = r->nout * r->down + r->half;
++            long long nmax = base / r->up;
++            int rr, j;
++            const float *hp, *xp;
++            float s = 0.0f;
++            if (nmax >= r->nin)
++                break;
++            rr = (int) (base - nmax * r->up);
++            hp = r->H + rr * r->ntap;
++            /* ring + rw + 31 is the newest sample (index nin - 1) */
++            xp = r->ring + r->rw + 31 - (int) (r->nin - 1 - nmax);
++            for (j = 0; j < r->ntap; j++)
++                s += hp[j] * xp[-j];
++            out[no++] = s;
++            r->nout++;
++        }
++    }
++    return no;
++}
+diff --git a/hmp3/src/e1win.h b/hmp3/src/e1win.h
+new file mode 100644
+index 0000000..ddc4398
+--- /dev/null
++++ b/hmp3/src/e1win.h
+@@ -0,0 +1,70 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  created: synthesis window table for the in-encoder decoder
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/* MPEG-1 synthesis window x 2^16, D[0..256]; D[512-i] = -D[i] (i % 64 != 0)
++   else D[i]. Recovered from hmp3's analysis window (sbt.c) by impulse
++   probing: the analysis window is D / 32. */
++    0, -1, -1, -1, -1, -1, -1, -2, -2, -2,
++    -2, -3, -3, -4, -4, -5, -5, -6, -7, -7,
++    -8, -9, -10, -11, -13, -14, -16, -17, -19, -21,
++    -24, -26, -29, -31, -35, -38, -41, -45, -49, -53,
++    -58, -63, -68, -73, -79, -85, -91, -97, -104, -111,
++    -117, -125, -132, -139, -147, -154, -161, -169, -176, -183,
++    -190, -196, -202, -208, 213, 218, 222, 225, 227, 228,
++    228, 227, 224, 221, 215, 208, 200, 189, 177, 163,
++    146, 127, 106, 83, 57, 29, -2, -36, -72, -111,
++    -153, -197, -244, -294, -347, -401, -459, -519, -581, -645,
++    -711, -779, -848, -919, -991, -1064, -1137, -1210, -1283, -1356,
++    -1428, -1498, -1567, -1634, -1698, -1759, -1817, -1870, -1919, -1962,
++    -2001, -2032, -2057, -2075, -2085, -2087, -2080, -2063, 2037, 2000,
++    1952, 1893, 1822, 1739, 1644, 1535, 1414, 1280, 1131, 970,
++    794, 605, 402, 185, -45, -288, -545, -814, -1095, -1388,
++    -1692, -2006, -2330, -2663, -3004, -3351, -3705, -4063, -4425, -4788,
++    -5153, -5517, -5879, -6237, -6589, -6935, -7271, -7597, -7910, -8209,
++    -8491, -8755, -8998, -9219, -9416, -9585, -9727, -9838, -9916, -9959,
++    -9966, -9935, -9863, -9750, -9592, -9389, -9139, -8840, -8492, -8092,
++    -7640, -7134, 6574, 5959, 5288, 4561, 3776, 2935, 2037, 1082,
++    70, -998, -2122, -3300, -4533, -5818, -7154, -8540, -9975, -11455,
++    -12980, -14548, -16155, -17799, -19478, -21189, -22929, -24694, -26482, -28289,
++    -30112, -31947, -33791, -35640, -37489, -39336, -41176, -43006, -44821, -46617,
++    -48390, -50137, -51853, -53534, -55178, -56778, -58333, -59838, -61289, -62684,
++    -64019, -65290, -66494, -67629, -68692, -69679, -70590, -71420, -72169, -72835,
++    -73415, -73908, -74313, -74630, -74856, -74992, 75038,
+diff --git a/hmp3/src/e1zim.c b/hmp3/src/e1zim.c
+new file mode 100644
+index 0000000..06d8854
+--- /dev/null
++++ b/hmp3/src/e1zim.c
+@@ -0,0 +1,643 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ * Portions Copyright 2025 The Zimtohrli Authors: this file contains code
++ * derived from Zimtohrli, used under the Apache License 2.0; see the
++ * notice below and hmp3/LICENSE-zimtohrli.txt.
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  created: C port of the Zimtohrli analysis; Zimtohrli
++ *                 copyright and Apache-2.0 notice
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  comment edits; license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * e1zim.c - plain C port of the Zimtohrli analysis (fixes-v1) used by
++ * the E1 search: the 128-channel rotator filterbank with its FIR/resonator
++ * front end, the loudness mapping, and a local version of the NSIM
++ * aggregation that scores a range of spectrogram steps.
++ *
++ * Derived from zimtohrli/cpp/zimt/zimtohrli.{h,cc}:
++ *
++ *   Copyright 2025 The Zimtohrli Authors. All Rights Reserved.
++ *
++ *   Licensed under the Apache License, Version 2.0 (the "License");
++ *   you may not use this file except in compliance with the License.
++ *   You may obtain a copy of the License at
++ *
++ *        http://www.apache.org/licenses/LICENSE-2.0
++ *
++ *   Unless required by applicable law or agreed to in writing, software
++ *   distributed under the License is distributed on an "AS IS" BASIS,
++ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ *   See the License for the specific language governing permissions and
++ *   limitations under the License.
++ *
++ * Changes from the original: rewritten in C without Highway or the C++
++ * library; the analyzer state is a plain struct (a candidate is scored from
++ * a copy of the committed state); the rotator loop runs in blocks of 8
++ * channels per chunk of samples; NSIM is computed over a window of steps
++ * instead of a whole file (no DTW, no energy rescaling). Constants are
++ * unchanged. The full license text is in LICENSE-zimtohrli.txt.
++ */
++#include <string.h>
++#include <stdlib.h>
++#include <math.h>
++#include "e1.h"
++
++static const float kFreq[130] = {
++    17.858f, 24.349f, 33.199f, 42.359f, 51.839f, 61.651f, 71.805f, 82.315f,
++    93.192f, 104.449f, 116.099f, 128.157f, 140.636f, 153.552f, 166.919f, 180.754f,
++    195.072f, 209.890f, 225.227f, 241.099f, 257.527f, 274.528f, 292.124f, 310.336f,
++    329.183f, 348.690f, 368.879f, 389.773f, 411.398f, 433.778f, 456.941f, 480.914f,
++    505.725f, 531.403f, 557.979f, 585.484f, 613.950f, 643.411f, 673.902f, 705.459f,
++    738.119f, 771.921f, 806.905f, 843.111f, 880.584f, 919.366f, 959.503f, 1001.04f,
++    1044.03f, 1088.53f, 1134.58f, 1182.24f, 1231.57f, 1282.62f, 1335.46f, 1390.14f,
++    1446.73f, 1505.31f, 1565.93f, 1628.67f, 1693.60f, 1760.80f, 1830.35f, 1902.34f,
++    1976.84f, 2053.94f, 2133.74f, 2216.33f, 2301.81f, 2390.27f, 2481.83f, 2576.58f,
++    2674.65f, 2776.15f, 2881.19f, 2989.91f, 3102.43f, 3218.88f, 3339.40f, 3464.14f,
++    3593.23f, 3726.84f, 3865.12f, 4008.23f, 4156.35f, 4309.64f, 4468.30f, 4632.49f,
++    4802.43f, 4978.31f, 5160.34f, 5348.72f, 5543.70f, 5745.49f, 5954.34f, 6170.48f,
++    6394.18f, 6625.70f, 6865.32f, 7113.31f, 7369.97f, 7635.61f, 7910.53f, 8195.06f,
++    8489.53f, 8794.30f, 9109.73f, 9436.18f, 9774.04f, 10123.7f, 10485.6f, 10860.1f,
++    11247.8f, 11648.9f, 12064.2f, 12493.9f, 12938.7f, 13399.0f, 13875.3f, 14368.4f,
++    14878.7f, 15406.8f, 15953.4f, 16519.1f, 17104.5f, 17710.4f, 18337.6f, 18986.6f,
++    19658.3f, 20352.7f,
++};
++
++static const float kMul[128] = {
++    0.69111f, 0.68478f, 0.68763f, 0.68845f, 0.68595f, 0.68576f, 0.68883f, 0.68932f,
++    0.68713f, 0.69239f, 0.68762f, 0.68928f, 0.68449f, 0.69143f, 0.69494f, 0.69796f,
++    0.69697f, 0.70122f, 0.72878f, 0.79911f, 0.85713f, 0.88063f, 0.88563f, 0.87561f,
++    0.81948f, 0.70435f, 0.63479f, 0.58382f, 0.52065f, 0.48390f, 0.46452f, 0.47952f,
++    0.52686f, 0.63677f, 0.75972f, 0.89449f, 0.97411f, 1.01874f, 1.01105f, 0.99306f,
++    0.93613f, 0.92825f, 0.93149f, 0.98687f, 1.05782f, 1.16461f, 1.25028f, 1.30768f,
++    1.31484f, 1.28574f, 1.23002f, 1.15336f, 1.08800f, 1.01472f, 0.94610f, 0.91856f,
++    0.87797f, 0.85825f, 0.82836f, 0.82198f, 0.81394f, 0.82724f, 0.84235f, 0.86009f,
++    0.88276f, 0.89349f, 0.92543f, 0.94822f, 0.98526f, 0.99730f, 1.00532f, 1.02506f,
++    1.03689f, 1.04897f, 1.05307f, 1.05817f, 1.05174f, 1.04766f, 1.03553f, 1.03437f,
++    1.03238f, 1.05164f, 1.08115f, 1.13753f, 1.21037f, 1.31175f, 1.44154f, 1.52549f,
++    1.60840f, 1.67304f, 1.71593f, 1.72853f, 1.76630f, 1.70865f, 1.68923f, 1.65506f,
++    1.57241f, 1.51275f, 1.37840f, 1.28644f, 1.23809f, 1.21714f, 1.30432f, 1.30430f,
++    1.33396f, 1.34255f, 1.33987f, 1.35309f, 1.35169f, 1.35219f, 1.35385f, 1.35851f,
++    1.34995f, 1.20201f, 1.17218f, 1.19284f, 1.23571f, 1.34281f, 1.16209f, 0.89999f,
++    0.89264f, 1.08696f, 0.78787f, 0.78445f, 1.12917f, 0.65317f, 1.02086f, 1.11196f,
++};
++
++static const float kBaseNoiseSlope[32] = {
++    -427.1872751241109f, -370.2893289163535f, -357.01506023770378f,
++    -301.28879097655118f, -216.78500670398833f, -168.07806679629724f,
++    -168.71805754864141f, -159.53956835871321f, -268.72445005379404f,
++    -311.16419962879075f, -277.03504398276948f, -288.39213525341091f,
++    -305.32237068568082f, -258.6335011904703f, -254.78634459132866f,
++    -181.46038594163568f, -93.950223670617163f, -88.818104801961908f,
++    -26.156023442931389f, -38.752447643769138f, -47.906764099227942f,
++    -21.676071849485375f, 10.884646488419072f, 21.595865980708961f,
++    -52.559415237056015f, -57.62886752507012f, -80.132855392693315f,
++    -84.248190048411175f, -87.193989053900296f, -134.86546270102167f,
++    -146.23587896776439f, -211.30970199319108f,
++};
++
++static const float reso_kernel[32] = {
++    -0.0076247065632976318f, 0.0039104155534537069f, 0.0006684663662401936f,
++    0.0071559704794996589f, -0.0027931528839390098f, 0.0001368658992949717f,
++    -0.0065802540559526824f, -0.006574266432654235f, 0.0034740030608061525f,
++    0.0030263702264320012f, -0.0029378401470635364f, 0.0034368516858611412f,
++    0.0020915727560313845f, -0.001541122014895714f, 0.0033152434154573407f,
++    0.0015489639154823477f, -0.012691890416423556f, -0.00027840484849307723f,
++    -0.0010427818083574192f, -0.0087889956707155811f, -0.0066266333272295289f,
++    -0.00080043637110705163f, -0.0072998536521213225f, 0.0036816757141278035f,
++    -0.00031555808271841742f, 0.00099264355318687508f, -0.0012897138783731826f,
++    0.0013771982014390573f, 0.0070121198631592861f, -0.0016488166452599629f,
++    -0.00727301918260589f, 0.010964231292090421f,
++};
++
++static const float linear_kernel[32] = {
++    -0.19947158175459692f, 0.020092596724127186f, -0.065549345816240306f,
++    0.059315467827374985f, 0.24679907672434401f, -0.14582584331716622f,
++    -0.083626881941168935f, 0.31874018187263292f, 0.22397287387339976f,
++    0.036279108994617872f, -0.13919343535956649f, 0.04950990842192754f,
++    -0.027271514202057801f, -0.00099846257278084238f, -0.10798654028268029f,
++    -0.10489917207275569f, -0.095906755569884164f, -0.21168952706515187f,
++    0.83249555081867532f, 0.58484205043268755f, -0.21828800943250842f,
++    0.080106893472851701f, 0.93016317182367492f, -0.49663918345960828f,
++    -1.6197347842868257f, -0.18383066061195377f, 0.6236802270978099f,
++    1.1976849288800944f, -0.70212522492743401f, 0.90598962344860279f,
++    -0.0018858573753579057f, -0.41452533138089309f,
++};
++
++/* constants shared by every analyzer */
++static float zw_window[E1Z_NCH];
++static float zw_gain[E1Z_NCH];
++static float zw_rot0[2][E1Z_NCH];       /* rotation step (cos, -sin) */
++static float zw_dw[E1Z_STEP];           /* overlap weight within a step */
++static int zw_ready;
++
++static float zfreq(int i)
++{
++    return kFreq[i + 1];
++}
++
++double e1z_channel_hz(int c)
++{
++    return zfreq(c);
++}
++
++void e1z_ana_init(E1ZAna *a)
++{
++    int i;
++    memset(a, 0, sizeof(*a));
++    for (i = 0; i < E1Z_NCH; i++)
++        a->rot[0][i] = zw_gain[i];      /* rot[2] in zimtohrli: phasor */
++}
++
++/* Natural log and exp in double precision (about 1 ulp, float results equal
++   glibc's on 2 million test values) without the C library. Used on Windows,
++   so the Windows build does not depend on msvcrt's math for the results or
++   the speed (the NSIM below needs about 7 million powers per second of
++   audio); elsewhere glibc's are a little faster. Only for positive, finite,
++   normal arguments, which is all they get here. */
++#ifdef _WIN32
++#define E1_OWN_MATH 1
++#endif
++#ifdef E1_OWN_MATH
++typedef union
++{
++    double d;
++    unsigned long long u;
++} E1DU;
++
++static double e1_log(double x)
++{
++    const double ln2_hi = 6.93147180369123816490e-01;
++    const double ln2_lo = 1.90821492927058770002e-10;
++    E1DU v;
++    int e;
++    double m, f, f2, s;
++    v.d = x;
++    e = (int) ((v.u >> 52) & 0x7ff) - 1023;
++    v.u = (v.u & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL;      /* [1, 2) */
++    m = v.d;
++    if (m > 1.4142135623730951) {
++        m *= 0.5;
++        e++;
++    }
++    f = (m - 1.0) / (m + 1.0);          /* |f| < 0.1716 */
++    f2 = f * f;
++    s = f2 * (1.0 / 3 + f2 * (1.0 / 5 + f2 * (1.0 / 7 + f2 * (1.0 / 9 + f2 * (1.0 / 11
++        + f2 * (1.0 / 13 + f2 * (1.0 / 15 + f2 * (1.0 / 17 + f2 * (1.0 / 19
++        + f2 * (1.0 / 21))))))))));
++    return e * ln2_hi + ((2.0 * f + 2.0 * f * s) + e * ln2_lo);
++}
++
++static double e1_exp(double y)
++{
++    const double ln2_hi = 6.93147180369123816490e-01;
++    const double ln2_lo = 1.90821492927058770002e-10;
++    const double inv_ln2 = 1.44269504088896338700e+00;
++    double t = y * inv_ln2, kf, r, p;
++    long long k = (long long) (t < 0.0 ? t - 0.5 : t + 0.5);
++    E1DU v;
++    kf = (double) k;
++    r = (y - kf * ln2_hi) - kf * ln2_lo;        /* |r| <= 0.347 */
++    p = 1.0 + r * (1.0 + r * (1.0 / 2 + r * (1.0 / 6 + r * (1.0 / 24 + r * (1.0 / 120
++        + r * (1.0 / 720 + r * (1.0 / 5040 + r * (1.0 / 40320 + r * (1.0 / 362880
++        + r * (1.0 / 3628800 + r * (1.0 / 39916800 + r * (1.0 / 479001600
++        + r * (1.0 / 6227020800.0)))))))))))));
++    v.u = (unsigned long long) (k + 1023) << 52;
++    return p * v.d;
++}
++#else
++static double e1_log(double x)
++{
++    return log(x);
++}
++
++static double e1_exp(double y)
++{
++    return exp(y);
++}
++#endif
++
++static void loudness(float *ch)
++{
++    int k;
++    float noise = 766068.03396368888f;
++    for (k = 0; k < E1Z_NCH; k++) {
++        ch[k] = (float) e1_log((double) (ch[k] + noise)) * kMul[k];
++        noise += kBaseNoiseSlope[k >> 2];
++    }
++}
++
++/* Rotators over a chunk of filtered samples, in blocks of RB channels so a
++   block's state stays in registers for the whole chunk. Same arithmetic,
++   per channel and per sample, as zimtohrli's IncrementAndAccumulate (the
++   order of channels does not matter, they are independent). Completed steps
++   (energies, before the loudness mapping) go to steps; returns their count. */
++#define RB 8
++#define ROT_CHUNK_BODY \
++{ \
++    int b, ns = 0, dix_end = a->dix; \
++    for (b = 0; b < E1Z_NCH; b += RB) { \
++        float pr[RB], pi[RB], c0[RB], c1[RB], c2[RB], c3[RB], c4[RB], c5[RB]; \
++        float cu[RB], nx[RB], w[RB], r0[RB], r1[RB], gn[RB]; \
++        int j, k, dix = a->dix, nsb = 0; \
++        for (j = 0; j < RB; j++) { \
++            pr[j] = a->rot[0][b + j]; \
++            pi[j] = a->rot[1][b + j]; \
++            c0[j] = a->accu[0][b + j]; \
++            c1[j] = a->accu[1][b + j]; \
++            c2[j] = a->accu[2][b + j]; \
++            c3[j] = a->accu[3][b + j]; \
++            c4[j] = a->accu[4][b + j]; \
++            c5[j] = a->accu[5][b + j]; \
++            cu[j] = a->cur[b + j]; \
++            nx[j] = a->nxt[b + j]; \
++            w[j] = zw_window[b + j]; \
++            r0[j] = zw_rot0[0][b + j]; \
++            r1[j] = zw_rot0[1][b + j]; \
++            gn[j] = zw_gain[b + j]; \
++        } \
++        for (k = 0; k < m; k++) { \
++            const float s = sig[k]; \
++            const float w8 = zw_dw[dix]; \
++            const float iw = 1.0f - w8; \
++            for (j = 0; j < RB; j++) { \
++                const float a0 = c0[j] * w[j]; \
++                const float a1 = c1[j] * w[j]; \
++                const float a2 = c2[j] * w[j] + a0; \
++                const float a3 = c3[j] * w[j] + a1; \
++                const float a4 = c4[j] * w[j] + a2; \
++                const float a5 = c5[j] * w[j] + a3; \
++                const float r2 = pr[j], r3 = pi[j]; \
++                float en; \
++                c0[j] = r2 * s + a0; \
++                c1[j] = r3 * s + a1; \
++                c2[j] = a2; \
++                c3[j] = a3; \
++                c4[j] = a4; \
++                c5[j] = a5; \
++                pr[j] = r0[j] * r2 - r1[j] * r3; \
++                pi[j] = r0[j] * r3 + r1[j] * r2; \
++                en = a4 * a4 + a5 * a5; \
++                cu[j] += w8 * en; \
++                nx[j] += iw * en; \
++            } \
++            if (++dix == E1Z_STEP) { \
++                float *o = steps + (size_t) nsb * E1Z_NCH + b; \
++                for (j = 0; j < RB; j++) { \
++                    float norm; \
++                    o[j] = cu[j]; \
++                    cu[j] = nx[j]; \
++                    nx[j] = 0.0f; \
++                    norm = gn[j] / sqrtf(pr[j] * pr[j] + pi[j] * pi[j]); \
++                    pr[j] *= norm; \
++                    pi[j] *= norm; \
++                } \
++                dix = 0; \
++                nsb++; \
++            } \
++        } \
++        for (j = 0; j < RB; j++) { \
++            a->rot[0][b + j] = pr[j]; \
++            a->rot[1][b + j] = pi[j]; \
++            a->accu[0][b + j] = c0[j]; \
++            a->accu[1][b + j] = c1[j]; \
++            a->accu[2][b + j] = c2[j]; \
++            a->accu[3][b + j] = c3[j]; \
++            a->accu[4][b + j] = c4[j]; \
++            a->accu[5][b + j] = c5[j]; \
++            a->cur[b + j] = cu[j]; \
++            a->nxt[b + j] = nx[j]; \
++        } \
++        ns = nsb; \
++        dix_end = dix; \
++    } \
++    a->dix = dix_end; \
++    a->nsteps += ns; \
++    return ns; \
++}
++ \
++ \
++static int rot_chunk_base(E1ZAna *a, const float *sig, int m, float *steps)
++ROT_CHUNK_BODY
++
++#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
++#define E1_HAVE_AVX2_PATH 1
++/* same operations, 8 lanes: no FMA, so results equal the base path */
++__attribute__((target("avx2")))
++static int rot_chunk_avx2(E1ZAna *a, const float *sig, int m, float *steps)
++ROT_CHUNK_BODY
++#include <cpuid.h>
++static int cpu_avx2(void)
++{
++    unsigned int ea, eb, ec, ed;
++    unsigned int xlo, xhi;
++    if (!__get_cpuid(1, &ea, &eb, &ec, &ed))
++        return 0;
++    if (!(ec & (1u << 27)) || !(ec & (1u << 28)))      /* OSXSAVE, AVX */
++        return 0;
++    __asm__ volatile ("xgetbv" : "=a" (xlo), "=d" (xhi) : "c" (0));
++    if ((xlo & 6) != 6)                                 /* XMM and YMM state */
++        return 0;
++    if (!__get_cpuid_count(7, 0, &ea, &eb, &ec, &ed))
++        return 0;
++    return (eb & (1u << 5)) != 0;                       /* AVX2 */
++}
++#endif
++
++static int (*rot_chunk)(E1ZAna *, const float *, int, float *) = rot_chunk_base;
++
++void e1z_init(void)
++{
++    int i;
++    const double kWindow = 0.9996073584827937;
++    const double kBandwidthMagic = 0.73227703638356523;
++    const double kScale = 931912404783.44507;
++    const float kHzToRad = (float) (2.0f * 3.14159265358979323846 / 48000.0f);
++    float gainer;
++
++    if (zw_ready)
++        return;
++    gainer = (float) sqrt(kScale / E1Z_STEP);
++    for (i = 0; i < E1Z_NCH; i++) {
++        /* float products and float sqrt, as in CalculateBandwidthInHz */
++        float bw = (float) sqrt((double) (zfreq(i + 1) * zfreq(i)))
++                   - (float) sqrt((double) (zfreq(i - 1) * zfreq(i)));
++        float wm1, f;
++        zw_window[i] = (float) pow(kWindow, bw * kBandwidthMagic);
++        wm1 = 1.0f - zw_window[i];
++        f = zfreq(i) * kHzToRad;
++        zw_gain[i] = gainer * (wm1 * wm1 * wm1) * zfreq(i) / bw;
++        zw_rot0[0][i] = (float) cos((double) f);
++        zw_rot0[1][i] = (float) -sin((double) f);
++    }
++    for (i = 0; i < E1Z_STEP; i++) {
++        float arg = 8.0246040186567118f * ((2.0f / E1Z_STEP) * (i + 0.5f) - 1.0f);
++        zw_dw[i] = 1.0f / (1.0f + (float) exp((double) arg));
++    }
++#ifdef E1_HAVE_AVX2_PATH
++    if (cpu_avx2() && !getenv("HMP3_E1_NOAVX2"))
++        rot_chunk = rot_chunk_avx2;
++#endif
++    zw_ready = 1;
++}
++
++
++/* FIR kernels and resonator: one output per input once 32 samples have been
++   seen (zimtohrli's forward 32-sample window); returns outputs written */
++int e1z_fir_push(E1ZAna *a, const float *x, int n, float *sig)
++{
++    int k, i, m = 0;
++    for (k = 0; k < n; k++) {
++        float *in, d1, d2;
++        float p1[8], p2[8];
++        a->fir[a->firw] = a->fir[a->firw + 32] = x[k];
++        a->firw = (a->firw + 1) & 31;
++        if (a->nfill < 32) {
++            if (++a->nfill < 32)
++                continue;
++        }
++        in = a->fir + a->firw;          /* 32 newest samples, oldest first */
++        /* 8 partial sums, then their total (vectorizes, and is the order
++           zimtohrli's Dot32 uses with 8 lanes) */
++        for (i = 0; i < 8; i++) {
++            p1[i] = in[i] * reso_kernel[i];
++            p2[i] = in[i] * linear_kernel[i];
++        }
++        for (i = 8; i < 32; i += 8) {
++            int j;
++            for (j = 0; j < 8; j++) {
++                p1[j] += in[i + j] * reso_kernel[i + j];
++                p2[j] += in[i + j] * linear_kernel[i + j];
++            }
++        }
++        d1 = ((p1[0] + p1[4]) + (p1[2] + p1[6])) + ((p1[1] + p1[5]) + (p1[3] + p1[7]));
++        d2 = ((p2[0] + p2[4]) + (p2[2] + p2[6])) + ((p2[1] + p2[5]) + (p2[3] + p2[7]));
++        a->res0 = 0.97018703367139569f * a->res0 + -0.02209312182872265f * a->res1 + d1;
++        a->res1 += a->res0;
++        sig[m++] = a->res0 + d2;
++    }
++    return m;
++}
++
++/* n more outputs with an all-zero FIR window: the resonator ringing only */
++void e1z_res_tail(E1ZAna *a, int n, float *sig)
++{
++    int k;
++    for (k = 0; k < n; k++) {
++        a->res0 = 0.97018703367139569f * a->res0 + -0.02209312182872265f * a->res1;
++        a->res1 += a->res0;
++        sig[k] = a->res0;
++    }
++}
++
++/* rotators and loudness on filtered samples; returns steps completed */
++int e1z_rot_push(E1ZAna *a, const float *sig, int m, float *steps)
++{
++    int ns = rot_chunk(a, sig, m, steps), t;
++    for (t = 0; t < ns; t++)
++        loudness(steps + (size_t) t * E1Z_NCH);
++    return ns;
++}
++
++/* steps must have room for (a->dix + n) / E1Z_STEP + 1 steps */
++int e1z_ana_push(E1ZAna *a, const float *x, int n, float *steps)
++{
++    float sig[1024];
++    int ns = 0;
++    while (n > 0) {
++        int chunk = n > 1024 ? 1024 : n;
++        int m = e1z_fir_push(a, x, chunk, sig);
++        ns += e1z_rot_push(a, sig, m, steps + (size_t) ns * E1Z_NCH);
++        x += chunk;
++        n -= chunk;
++    }
++    return ns;
++}
++
++/* emits the partially accumulated step after 31 zeros (end of stream) */
++int e1z_ana_flush(E1ZAna *a, float *steps)
++{
++    static const float zeros[31] = { 0 };
++    int ns = 0;
++    if (a->nfill > 0)
++        ns = e1z_ana_push(a, zeros, 31, steps);
++    if (a->dix > 0) {
++        int i;
++        for (i = 0; i < E1Z_NCH; i++)
++            a->cur[i] += a->nxt[i];
++        memcpy(steps + E1Z_NCH * ns, a->cur, sizeof(float) * E1Z_NCH);
++        loudness(steps + E1Z_NCH * ns);
++        ns++;
++        a->dix = 0;
++    }
++    return ns;
++}
++
++/*------------------------------------------------------------------------
++ * Local NSIM.
++ *
++ * ref/dis hold steps [t_first, t_last] (128 floats each), t_first >= 0.
++ * Cells t in [t0, t1] are scored; the windows reach 14 steps back (the mean
++ * of a value is taken over its own trailing 8 x 5 window, the variance over
++ * the trailing window of those deviations), so t_first must be
++ * <= max(0, t0 - 14). Windows at the start of the signal and at the low
++ * channel edge are truncated but still divided by 40, as in zimtohrli.
++ * Returns sum over cells of (1 - nsim); if given, cell_sum_out[t - t0] gets
++ * each step's sum and chan_sum_out[c] (not cleared) each channel's.
++ */
++#define NSIM_SW 8
++#define NSIM_CW 5
++
++static double e1_pow(double x, double p)
++{
++#ifdef E1_OWN_MATH
++    return e1_exp(p * e1_log(x));
++#else
++    return pow(x, p);
++#endif
++}
++
++double e1z_nsim_local(const float *ref, const float *dis, int t_first,
++                      int t0, int t1, double *cell_sum_out, double *chan_sum_out)
++{
++    /* workspace: up to E1Z_MAXWIN steps (not reentrant) */
++    static float ma[E1Z_MAXWIN][E1Z_NCH], mb[E1Z_MAXWIN][E1Z_NCH];
++    static float da[E1Z_MAXWIN][E1Z_NCH], db[E1Z_MAXWIN][E1Z_NCH];
++    float rowa[E1Z_NCH], rowb[E1Z_NCH];
++    const int nmean0 = (t0 - (NSIM_SW - 1) > 0) ? t0 - (NSIM_SW - 1) : 0;
++    const float rc = 1.0f / (NSIM_SW * NSIM_CW);
++    const float C1 = 26.426389124321354f, C3 = 1.9522719384622791f;
++    const float C8 = 0.6325126087671703f;
++    const double P0 = 1.0500187278772866, P1 = 0.25808223975919764;
++    int t, c, tt;
++    double total = 0.0;
++
++    if (t1 - t_first + 1 > E1Z_MAXWIN)
++        return -1.0;
++    /* means and deviations for steps nmean0..t1 */
++    for (t = nmean0; t <= t1; t++) {
++        const int it = t - t_first;
++        for (c = 0; c < E1Z_NCH; c++) {
++            rowa[c] = 0.0f;
++            rowb[c] = 0.0f;
++        }
++        for (tt = t - (NSIM_SW - 1); tt <= t; tt++) {
++            const float *ra, *rb;
++            if (tt < 0)
++                continue;
++            ra = ref + (size_t) (tt - t_first) * E1Z_NCH;
++            rb = dis + (size_t) (tt - t_first) * E1Z_NCH;
++            for (c = 0; c < E1Z_NCH; c++) {
++                rowa[c] += ra[c];
++                rowb[c] += rb[c];
++            }
++        }
++        {
++            float sa = 0.0f, sb = 0.0f;
++            const float *va = ref + (size_t) it * E1Z_NCH;
++            const float *vb = dis + (size_t) it * E1Z_NCH;
++            for (c = 0; c < E1Z_NCH; c++) {
++                sa += rowa[c];
++                sb += rowb[c];
++                if (c >= NSIM_CW) {
++                    sa -= rowa[c - NSIM_CW];
++                    sb -= rowb[c - NSIM_CW];
++                }
++                ma[it][c] = sa * rc;
++                mb[it][c] = sb * rc;
++                da[it][c] = va[c] - ma[it][c];
++                db[it][c] = vb[c] - mb[it][c];
++            }
++        }
++    }
++    /* variance, covariance and the cell value for t0..t1 */
++    for (t = t0; t <= t1; t++) {
++        float va_r[E1Z_NCH], vb_r[E1Z_NCH], cv_r[E1Z_NCH];
++        const int it = t - t_first;
++        double rowsum = 0.0;
++        for (c = 0; c < E1Z_NCH; c++)
++            va_r[c] = vb_r[c] = cv_r[c] = 0.0f;
++        for (tt = t - (NSIM_SW - 1); tt <= t; tt++) {
++            const int j = tt - t_first;
++            if (tt < 0)
++                continue;
++            for (c = 0; c < E1Z_NCH; c++) {
++                va_r[c] += da[j][c] * da[j][c];
++                vb_r[c] += db[j][c] * db[j][c];
++                cv_r[c] += da[j][c] * db[j][c];
++            }
++        }
++        {
++            float sva = 0.0f, svb = 0.0f, scv = 0.0f;
++            for (c = 0; c < E1Z_NCH; c++) {
++                float var_a, var_b, cov, mua, mub, inten_b, st;
++                double inten, struc;
++                sva += va_r[c];
++                svb += vb_r[c];
++                scv += cv_r[c];
++                if (c >= NSIM_CW) {
++                    sva -= va_r[c - NSIM_CW];
++                    svb -= vb_r[c - NSIM_CW];
++                    scv -= cv_r[c - NSIM_CW];
++                }
++                var_a = sva * rc;
++                var_b = svb * rc;
++                cov = scv * rc;
++                mua = ma[it][c];
++                mub = mb[it][c];
++                inten_b = (2.0f * sqrtf(mua * mub) + C1)
++                    / (fabsf(mua) + fabsf(mub) + C1);
++                inten = e1_pow(inten_b, P0);
++                st = (cov + C3) / (sqrtf(var_a) * sqrtf(var_b) + C3);
++                if (st < C8)
++                    st = C8;
++                struc = e1_pow(st, P1);
++                {
++                    const double cl = 1.0 - (double) (float) inten * (double) (float) struc;
++                    rowsum += cl;
++                    if (chan_sum_out)
++                        chan_sum_out[c] += cl;
++                }
++            }
++        }
++        if (cell_sum_out)
++            cell_sum_out[t - t0] = rowsum;
++        total += rowsum;
++    }
++    return total;
++}
+diff --git a/hmp3/src/l3math.c b/hmp3/src/l3math.c
+index f1a9b13..10d16b5 100644
+--- a/hmp3/src/l3math.c
++++ b/hmp3/src/l3math.c
+@@ -32,6 +32,11 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  quantizer zero-threshold and in-band flatness tuning
++ *                 entries
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */  
+ 
+@@ -39,6 +44,7 @@
+ #include <stdio.h>
+ #include <float.h>
+ #include <math.h>
++#include <stdint.h>
+ #include <assert.h>
+ 
+ extern int iframe; // for testing
+@@ -113,6 +119,13 @@ static float quant_table[32] = {
+     0.00132f - 0.4375f, //   31
+ };
+ 
++/* quantizer zero threshold, see ztune.h (stock 0.09460f) */
++void
++l3math_set_q0 ( float q0 )
++{
++    quant_table[0] = q0 - 0.4375f;
++}
++
+ static const float con707 = 0.70710678f;
+ 
+ static const float map_table[] = {
+@@ -132,7 +145,7 @@ align16 ( float *x )
+ {
+     float *y;
+ 
+-    y = ( float * ) ( ( ( ( int ) x ) + 15 ) & ( ~15 ) );
++    y = ( float * ) ( ( ( uintptr_t ) x + 15 ) & ~( uintptr_t ) 15 );     // was (int): truncated 64-bit pointers
+ 
+     return y;
+ }
+diff --git a/hmp3/src/l3pack.c b/hmp3/src/l3pack.c
+index 9d5833d..f319d7f 100644
+--- a/hmp3/src/l3pack.c
++++ b/hmp3/src/l3pack.c
+@@ -32,6 +32,10 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */  
+ 
+@@ -932,6 +936,71 @@ L3_pack_sf_short_MPEG2 ( SCALEFACT * sf, int is_chan, int nsf_stereo_short )
+     return scalefac_compress;
+ }
+ 
++/*====================================================================*/
++/* E1 per-band error map: the Huffman bits of one long-block granule, split
++   by scalefactor band (bounds[b] .. bounds[b + 1] - 1 are the lines of band
++   b), using the regions and tables the allocator chose. Each pair goes to
++   the band of its first line (band edges are even); a count1 quad goes to
++   the band of its first line. Counts code, sign and linbits bits, like
++   L3_pack_huff, without writing anything. */
++void
++L3_huff_band_bits ( const GR * gr_data, const int ix[576],
++                    const int bounds[23], int band_bits[22] )
++{
++    static const int width[6] = { 1, 2, 4, 8, 16, 16 };
++    int i, j, n, line = 0, b = 0;
++
++    for ( i = 0; i < 22; i++ )
++        band_bits[i] = 0;
++    for ( i = 0; i < 3; i++ )
++    {
++        const int k = gr_data->table_select[i];
++        const int icase = huff_case_table[k].icase;
++        const int linbits = huff_case_table[k].linbits;
++        const BYTE_HUFF_STRUCT *t = ( const BYTE_HUFF_STRUCT * ) huff_case_table[k].table;
++        const int w = width[icase];
++        n = gr_data->aux_nreg[i];
++        for ( j = 0; j < n; j++, line += 2 )
++        {
++            int x, y, bits;
++            if ( line >= 576 )
++                return;
++            while ( b < 21 && line >= bounds[b + 1] )
++                b++;
++            if ( icase == 0 )
++                continue;
++            x = ix[line];
++            y = ix[line + 1];
++            if ( icase == 5 )
++            {
++                const int xc = x > 15 ? 15 : x, yc = y > 15 ? 15 : y;
++                bits = t[xc * w + yc].len;
++                if ( x >= 15 )
++                    bits += linbits;
++                if ( y >= 15 )
++                    bits += linbits;
++            }
++            else
++                bits = t[x * w + y].len;
++            bits += ( x != 0 ) + ( y != 0 );
++            band_bits[b] += bits;
++        }
++    }
++    n = gr_data->aux_nquads;
++    for ( j = 0; j < n; j++, line += 4 )
++    {
++        int x, bits;
++        if ( line + 3 >= 576 )
++            return;
++        while ( b < 21 && line >= bounds[b + 1] )
++            b++;
++        x = ( ix[line] << 3 ) + ( ix[line + 1] << 2 ) + ( ix[line + 2] << 1 ) + ix[line + 3];
++        bits = ( gr_data->count1table_select == 1 ) ? 4 : huff_quada[x].len;
++        bits += ( ( x >> 3 ) & 1 ) + ( ( x >> 2 ) & 1 ) + ( ( x >> 1 ) & 1 ) + ( x & 1 );
++        band_bits[b] += bits;
++    }
++}
++
+ /*====================================================================*/
+ typedef BYTE_HUFF_STRUCT BHUFF2[2];
+ typedef BYTE_HUFF_STRUCT BHUFF4[4];
+diff --git a/hmp3/src/mp3enc.cpp b/hmp3/src/mp3enc.cpp
+index 335b897..5ef6886 100644
+--- a/hmp3/src/mp3enc.cpp
++++ b/hmp3/src/mp3enc.cpp
+@@ -32,12 +32,22 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
++ *     2026-10-30  model and allocation constants gathered in one tuning
++ *                 table
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+ #include "mp3enc.h"
+ #include "mp3low.h"     // interface to low level routines
+ #include "filter2.h"
++#include "ztune.h"     // tuning tables (stock or Zimtohrli-tuned)
+ 
+ //#define DOSHOWCONTROL
+ 
+@@ -203,6 +213,12 @@ CMp3Enc::CMp3Enc (  ):
+     a1_scratch = NULL;
+     memset ( &a1st, 0, sizeof ( a1st ) );
+ 
++    e1 = NULL;
++    e1_ba_save = NULL;
++    e1_att[0] = e1_att[1] = 0;
++    e1_att_next[0] = e1_att_next[1] = 0;
++    e1_att_pending = 0;
++
+ }
+ 
+ /*--------------------------------------------------------------------*/
+@@ -229,6 +245,14 @@ CMp3Enc::~CMp3Enc (  )
+     {
+         a1_destroy ( a1ctx );
+     }
++    if ( e1 != NULL )
++    {
++        e1_free ( e1 );
++    }
++    if ( e1_ba_save != NULL )
++    {
++        delete e1_ba_save;
++    }
+ }
+ 
+ //=====================================================================
+@@ -401,6 +425,10 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+ /*------- setup encoder parameters -----*/
+     totbitrate = setup_header ( &ec, &h );
+ 
++/*-- tuning table: Zimtohrli-tuned for MPEG-1 VBR joint stereo, else stock --*/
++    zt_setup ( ( h.id == 1 ) && ec.vbr_flag && ( h.mode == 1 ) );
++    short_block_threshold = ec.short_block_threshold + ( int ) zt[ZT_SBT_OFF];
++
+     if ( h.option != 1 )
+         return 0;       // fail init if not Layer III
+ 
+@@ -679,6 +707,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+             initialMNR = 210;
+         if ( initialMNR > 1500 )
+             initialMNR = 1500;
++        initialMNR += ( int ) zt[ZT_MNR_OFF];   // tuned VBR scale calibration
+     }
+     else
+     {
+@@ -795,7 +824,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+ 
+     bac.test1 = ec.test1;
+     if ( bac.test1 < 0 )
+-        bac.test1 = 6;  // default 6 re. Neal
++        bac.test1 = ( int ) zt[ZT_TEST1];       // stock default 6 re. Neal
+     bac.test2 = ec.test2;
+     bac.test3 = ec.test3;
+ 
+@@ -854,6 +883,26 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+ 
+     a1_reset (  );      // A1 re-coding: on for MPEG-1 VBR unless HMP3_A1=0
+ 
++// E1: MPEG-1 VBR with the bitallo3 joint/stereo or mono path, HMP3_E1=1
++    if ( e1 != NULL )
++    {
++        e1_free ( e1 );
++        e1 = NULL;
++    }
++    if ( ( h.id == 1 ) && ec.vbr_flag
++         && ( ( iencode_function == iencode_jointB )
++              || ( iencode_function == iencode_singleB ) ) )
++    {
++        e1 = e1_create ( nchan, samprate, sr_index, nsb_limitMS[0],
++                         ec.filter_select, fc2.alpha, short_block_threshold,
++                         zt_mode );
++        if ( ( e1 != NULL ) && ( e1_ba_save == NULL ) )
++            e1_ba_save = new CBitAllo3;
++    }
++    e1_att[0] = e1_att[1] = 0;
++    e1_att_next[0] = e1_att_next[1] = 0;
++    e1_att_pending = 0;
++
+ /* save as encoded control data for info return */
+     ec_global = ec;
+ 
+@@ -1294,7 +1343,7 @@ CMp3Enc::encode_jointA (  )
+     {   // decide ms or stereo encoding 
+         m1 = BitAllo->ms_correlation2 ( xr[0], 0 );
+         m2 = BitAllo->ms_correlation2 ( xr[1], 0 );
+-        if ( ( m1 + m2 ) >= 0 )
++        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
+             ms_allocate = 1;
+     }
+ 
+@@ -1430,6 +1479,11 @@ CMp3Enc::blocktype_selectB_igr_dual ( int igr )
+                                 side_info.gr[igr_prev][0].short_flag_next );
+     short_flag = 0;
+ 
++    // E1 transient guard: this call measures the granule after igr
++    e1_att[igr] = e1_att_pending;
++    e1_att_pending = HX_MAX ( v1, v2 );
++    e1_att_next[igr] = e1_att_pending;
++
+ 
+     if( v1 > short_block_threshold )
+     {
+@@ -1505,6 +1559,88 @@ CMp3Enc::blocktype_selectB_igr_dual_MPEG2 ( int igr )
+ 
+ /*====================================================================*/
+ 
++/*====================================================================*/
++// E1: quantize the granule once per candidate noise target offset, let E1
++// score each try with Zimtohrli, then redo the chosen one (the allocator is
++// restored to its state before the tries, so the stream stays consistent).
++void
++CMp3Enc::e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
++                    int bit_pool, int ms )
++{
++    CBitAllo3 *ba = ( CBitAllo3 * ) BitAllo;
++    int offs[16];
++    int hfband = 0;
++    int nc, k, best;
++
++    memcpy ( e1_xsave, xr[igr], sizeof ( e1_xsave ) );
++    e1_granule_begin ( e1, e1_xsave, side_info.gr[igr], e1_att[igr],
++                       e1_att_next[igr] );
++    nc = e1_candidates ( e1, offs, 16, &hfband );
++    if ( nc > 1 )
++    {
++        int mixoff[22];
++        int kmix, last;
++
++        *e1_ba_save = *ba;
++        for ( k = 0; k < nc; k++ )
++        {
++            if ( k > 0 )
++            {
++                *ba = *e1_ba_save;
++                memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
++            }
++            ba->e1_set_offset ( offs[k], hfband );
++            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
++                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
++                          signx, ms );
++            e1_score ( e1, k, ix, signx, side_info.gr[igr], sf[igr], ms );
++        }
++        last = nc - 1;
++        // per-band error map (-E1ZB): one more try mixing each band's best
++        kmix = e1_mix ( e1, mixoff );
++        if ( kmix >= 0 )
++        {
++            *ba = *e1_ba_save;
++            memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
++            ba->e1_set_offsets ( mixoff );
++            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
++                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
++                          signx, ms );
++            e1_score ( e1, kmix, ix, signx, side_info.gr[igr], sf[igr], ms );
++            last = kmix;
++        }
++        best = e1_choice ( e1 );
++        if ( best != last )
++        {
++            *ba = *e1_ba_save;
++            memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
++            if ( best == kmix )
++                ba->e1_set_offsets ( mixoff );
++            else
++                ba->e1_set_offset ( offs[best], hfband );
++            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
++                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
++                          signx, ms );
++        }
++    }
++    else
++    {
++        ba->e1_set_offset ( offs[0], hfband );
++        ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
++                      bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
++                      signx, ms );
++    }
++    ba->e1_set_offset ( 0, 0 );
++    e1_granule_commit ( e1, ix, signx, side_info.gr[igr], sf[igr], ms );
++}
++
++void
++CMp3Enc::e1_print ( FILE * f )
++{
++    if ( e1 != NULL )
++        e1_print_stats ( e1, f );
++}
++
+ /*====================================================================*/
+ int
+ CMp3Enc::encode_jointB (  )
+@@ -1559,7 +1695,7 @@ CMp3Enc::encode_jointB (  )
+                                         side_info.gr[0][0].block_type );
+         m2 = BitAllo->ms_correlation2 ( xr[1],
+                                         side_info.gr[1][0].block_type );
+-        if ( ( m1 + m2 ) >= 0 )
++        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
+             ms_allocate = 1;
+     }
+ 
+@@ -1567,10 +1703,14 @@ CMp3Enc::encode_jointB (  )
+     {
+         acoustic_model ( igr, side_info.gr[igr][0].block_type,
+                          side_info.gr[igr][0].block_type_prev );
+-        BitAllo->BitAllo ( xr[igr], sig_mask, 0, 2,     // nchan=2
+-                           ba_min, TargetBits, ba_max, bit_pool,
+-                           &sf[igr][0], &side_info.gr[igr][0], ix, signx,
+-                           ms_allocate );
++        if ( e1 != NULL )
++            e1_alloc ( igr, 2, ba_min, TargetBits, ba_max, bit_pool,
++                       ms_allocate );
++        else
++            BitAllo->BitAllo ( xr[igr], sig_mask, 0, 2, // nchan=2
++                               ba_min, TargetBits, ba_max, bit_pool,
++                               &sf[igr][0], &side_info.gr[igr][0], ix, signx,
++                               ms_allocate );
+         for ( ch = 0; ch < nchan; ch++ )
+         {
+             bits = 0;
+@@ -1729,9 +1869,13 @@ CMp3Enc::encode_singleB (  )
+     {
+         acoustic_model ( igr, side_info.gr[igr][0].block_type,
+                          side_info.gr[igr][0].block_type_prev );
+-        BitAllo->BitAllo ( xr[igr], sig_mask, 0, 1,     // nchan=1
+-                           ba_min, AveTargetBits, ba_max, bit_pool,
+-                           &sf[igr][0], &side_info.gr[igr][0], ix, signx, 0 );
++        if ( e1 != NULL )
++            e1_alloc ( igr, 1, ba_min, AveTargetBits, ba_max, bit_pool, 0 );
++        else
++            BitAllo->BitAllo ( xr[igr], sig_mask, 0, 1, // nchan=1
++                               ba_min, AveTargetBits, ba_max, bit_pool,
++                               &sf[igr][0], &side_info.gr[igr][0], ix, signx,
++                               0 );
+ 
+         bits = 0;
+         side_info.gr[igr][0].scalefac_compress = 0;	// Added 2005-12-20 as bugfix
+@@ -2053,6 +2197,19 @@ IN_OUT
+ CMp3Enc::L3_audio_encode ( float *pcm, unsigned char *bs_out )
+ {
+ 
++    if ( e1 != NULL )
++    {   // E1 lookahead: the frame encoded now is e1_fifo_frames() old
++        const float *p = e1_input ( e1, pcm );
++        if ( p == NULL )
++        {
++            IN_OUT x;
++            x.in_bytes = bytes_in;
++            x.out_bytes = 0;
++            return x;
++        }
++        pcm = ( float * ) p;
++    }
++
+     switch ( iL3_audio_encode_function )
+     {
+     default:
+@@ -2075,6 +2232,20 @@ CMp3Enc::L3_audio_encode_Packet ( float *pcm,
+                                   unsigned char *packet, int nbytes_out[2] )
+ {
+ 
++    if ( e1 != NULL )
++    {   // E1 lookahead: the frame encoded now is e1_fifo_frames() old
++        const float *p = e1_input ( e1, pcm );
++        if ( p == NULL )
++        {
++            IN_OUT x;
++            x.in_bytes = bytes_in;
++            x.out_bytes = 0;
++            nbytes_out[0] = nbytes_out[1] = 0;
++            return x;
++        }
++        pcm = ( float * ) p;
++    }
++
+     switch ( iL3_audio_encode_function )
+     {
+     default:
+diff --git a/hmp3/src/pub/a1pack.h b/hmp3/src/pub/a1pack.h
+index d3d1190..590c805 100644
+--- a/hmp3/src/pub/a1pack.h
++++ b/hmp3/src/pub/a1pack.h
+@@ -1,3 +1,44 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-04  created: lossless re-coding of MPEG-1 VBR frames (A1)
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
+ /*
+  * a1pack.h - lossless re-coding of MPEG-1 Layer III granules (roadmap stage A1).
+  *
+diff --git a/hmp3/src/pub/bitallo3.h b/hmp3/src/pub/bitallo3.h
+index 3bb2710..857bf73 100644
+--- a/hmp3/src/pub/bitallo3.h
++++ b/hmp3/src/pub/bitallo3.h
+@@ -32,6 +32,12 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+@@ -87,6 +93,20 @@ class CBitAllo3:public CBitAllo
+ 
+     void ba_out_stats (  );     // test routine
+ 
++    // E1: noise target offset in mb (+ = more noise) for bands 0..nb-1,
++    // bands from nb up keep the model's target; 0 = stock allocation
++    void e1_set_offset ( int d, int nb )
++    {
++        for ( int i = 0; i < 22; i++ )
++            e1_dNT[i] = ( i < nb ) ? d : 0;
++    }
++    // E1 per-band error map: a separate offset per band
++    void e1_set_offsets ( const int d[22] )
++    {
++        for ( int i = 0; i < 22; i++ )
++            e1_dNT[i] = d[i];
++    }
++
+ //-data------------------------------------------------
+   private:
+ 
+@@ -193,6 +213,7 @@ class CBitAllo3:public CBitAllo
+     int ms_correlation_memory;
+ 
+     int int_dummy;
++    int e1_dNT[22];     // E1 noise target offset per band (long blocks)
+ 
+ //-functions------------------------------------------------
+   private:
+diff --git a/hmp3/src/pub/e1.h b/hmp3/src/pub/e1.h
+new file mode 100644
+index 0000000..0a996fd
+--- /dev/null
++++ b/hmp3/src/pub/e1.h
+@@ -0,0 +1,175 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-31  created: interfaces of the in-encoder decoder, resampler
++ *                 and Zimtohrli port
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * e1.h - E1: per-granule allocation search scored by Zimtohrli.
++ *
++ * E1 keeps a small MP3 decoder inside the encoder. For every long granule it
++ * quantizes the spectrum a few times with the noise target shifted by
++ * different amounts, decodes each try, scores it with Zimtohrli against the
++ * input over the window that try can affect, and keeps the one with the
++ * lowest  Zimtohrli loss / running clip distance + mu * bits.
++ *
++ * Only MPEG-1 VBR (joint stereo, stereo, mono) uses it; enabled with
++ * HMP3_E1=1 (see e1.c for the other HMP3_E1_* settings).
++ */
++#ifndef E1_H_
++#define E1_H_
++
++#include "l3e.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/*----------------------- Zimtohrli port (e1zim.c) ----------------------*/
++#define E1Z_NCH    128          /* rotator channels */
++#define E1Z_STEP   564          /* samples per spectrogram step at 48 kHz */
++#define E1Z_MAXWIN 72           /* steps a local NSIM call can span */
++
++typedef struct
++{
++    float rot[2][E1Z_NCH];      /* phasor re, im */
++    float accu[6][E1Z_NCH];
++    float cur[E1Z_NCH];
++    float nxt[E1Z_NCH];
++    float fir[64];              /* last 32 input samples, stored twice */
++    int firw;
++    int nfill;
++    int dix;
++    float res0, res1;           /* resonator */
++    long long nsteps;
++} E1ZAna;
++
++void e1z_init ( void );
++void e1z_ana_init ( E1ZAna * a );
++int e1z_ana_push ( E1ZAna * a, const float *x, int n, float *steps );
++int e1z_fir_push ( E1ZAna * a, const float *x, int n, float *sig );
++void e1z_res_tail ( E1ZAna * a, int n, float *sig );
++int e1z_rot_push ( E1ZAna * a, const float *sig, int m, float *steps );
++int e1z_ana_flush ( E1ZAna * a, float *steps );
++double e1z_nsim_local ( const float *ref, const float *dis, int t_first,
++                        int t0, int t1, double *cell_sum_out,
++                        double *chan_sum_out );
++
++/*----------------------- decoder pieces (e1dec.c) ----------------------*/
++typedef struct
++{
++    float ov[32][18];           /* second half of the last IMDCT */
++    float v[1024];              /* synthesis V ring */
++    int voff;
++} E1DecCh;
++
++void e1d_init ( void );
++void e1d_ch_init ( E1DecCh * d );
++/* X: long: 576 lines; short: [3][192] window-major (encoder/xr layout) */
++void e1d_granule ( E1DecCh * d, const float *X, int block_type, int nsb,
++                   float out[576] );
++/* polyphase synthesis of one slot of 32 subband samples -> 32 PCM */
++void e1d_synth_slot ( E1DecCh * d, const float sb[32], float pcm[32] );
++/* dequantize one channel; out in xr layout (short: [3][192]) */
++void e1d_dequant ( const int ix[576], const unsigned char signx[576],
++                   const GR * gr, const SCALEFACT * sf, int sr_index,
++                   float out[576] );
++
++typedef struct
++{
++    int up, down, half, ntap;
++    const float *H;             /* [up][ntap] */
++    float ring[64];             /* last 32 inputs, stored twice */
++    int rw;
++    long long nin, nout;          /* 64-bit: nout * down overflows 32 bits */
++} E1Rs;
++
++/* returns 0 if up/down not supported */
++int e1rs_init ( E1Rs * r, int in_rate, int out_rate );
++/* out must hold n * up / down + 2 samples; returns outputs written */
++int e1rs_push ( E1Rs * r, const float *x, int n, float *out );
++
++/*----------------------- controller (e1.c) -----------------------------*/
++typedef struct E1 E1;
++
++/* command line: on = 1 enables E1 like HMP3_E1=1 */
++void e1_cli ( int on );
++
++/* NULL if E1 is off (no -E1, HMP3_E1 unset/0) or the format is not
++   supported; model = 1 if the Zimtohrli-tuned (ZT1.1) table is in use */
++E1 *e1_create ( int nchan, int samprate, int sr_index, int nsb_limit,
++                int filter_select, float dc_alpha, int short_block_threshold,
++                int model );
++void e1_free ( E1 * e );
++int e1_fifo_frames ( const E1 * e );    /* added encoder delay in frames */
++/* pushes one frame of the encoder's float PCM (interleaved) into the
++   lookahead; returns the frame to encode now, NULL while it fills */
++const float *e1_input ( E1 * e, const float *pcm );
++
++/* per granule; X = xr of the channels before allocation (L/R);
++   att_* = attack measure of this granule and of the next one */
++void e1_granule_begin ( E1 * e, const float X[2][576], const GR gr[2],
++                        int att_cur, int att_next );
++/* candidate noise target offsets (mb); *hfband = bands they apply to */
++int e1_candidates ( E1 * e, int *offsets, int max, int *hfband );
++/* score try k (bits counted from gr/sf); returns J, lower is better */
++double e1_score ( E1 * e, int k, const int ix[2][576],
++                  const unsigned char signx[2][576], const GR gr[2],
++                  const SCALEFACT sf[2], int ms );
++/* per-band error map: after the uniform tries, the per-band offsets of one
++   more try (index returned; quantize with offsets[] and score it), or -1 */
++int e1_mix ( E1 * e, int offsets[22] );
++int e1_choice ( E1 * e );       /* after scoring every try */
++/* Zimtohrli channel centre frequency, Hz (e1zim.c) */
++double e1z_channel_hz ( int c );
++/* Huffman bits of a long granule per scalefactor band (l3pack.c) */
++void L3_huff_band_bits ( const GR * gr_data, const int ix[576],
++                         const int bounds[23], int band_bits[22] );
++const int *e1d_sfb_long ( int sr_index );
++/* the coded granule (the chosen try, or the only one) */
++void e1_granule_commit ( E1 * e, const int ix[2][576],
++                         const unsigned char signx[2][576], const GR gr[2],
++                         const SCALEFACT sf[2], int ms );
++void e1_print_stats ( E1 * e, void *file );
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/hmp3/src/pub/mp3enc.h b/hmp3/src/pub/mp3enc.h
+index 7b164b6..4f80e34 100644
+--- a/hmp3/src/pub/mp3enc.h
++++ b/hmp3/src/pub/mp3enc.h
+@@ -32,6 +32,12 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+@@ -64,6 +70,7 @@
+ #include "srcc.h"       // sample rate converstion
+ 
+ #include "a1pack.h"     // A1 lossless re-coding (MPEG-1 VBR)
++#include "e1.h"         // E1 Zimtohrli-scored allocation search
+ 
+ typedef struct
+ {
+@@ -142,6 +149,7 @@ class CMp3Enc
+     //=== test routine
+     void out_stats (  );
+     void a1_print_stats ( FILE * f );   // A1 re-coding summary, if A1 ran
++    void e1_print ( FILE * f ); // E1 summary, with HMP3_E1STATS=1
+ 
+ //-data------------------------------------------------
+   private:
+@@ -402,6 +410,16 @@ class CMp3Enc
+     int L3_pack_head_vbr ( unsigned char *bs_out, int pad_flag,
+                            int mode_ext );
+ 
++// E1: per-granule allocation search scored by Zimtohrli (HMP3_E1=1)
++    E1 *e1;
++    CBitAllo3 *e1_ba_save;      // allocator state before the tries
++    float e1_xsave[2][576];     // xr before the tries (allocation alters it)
++    int e1_att[2];              // attack measure of granule igr
++    int e1_att_next[2];         // ... of the granule after igr
++    int e1_att_pending;
++    void e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
++                    int bit_pool, int ms );
++
+ // A1
+     void a1_reset (  );
+     void a1_capture ( int igr );
+diff --git a/hmp3/src/pub/ztune.h b/hmp3/src/pub/ztune.h
+new file mode 100644
+index 0000000..86c8726
+--- /dev/null
++++ b/hmp3/src/pub/ztune.h
+@@ -0,0 +1,140 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  created: model and allocation constants gathered in one
++ *                 tuning table; quantizer zero-threshold and in-band
++ *                 flatness tuning entries
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-25  comment edits; license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * ztune.h - tuning constants of the Helix MP3 encoder's psychoacoustic model
++ * and bit allocation, gathered in one table so they can be re-fitted.
++ *
++ * The "stock" set reproduces hmp3 5.2.4 + A1 bit for bit. The "zt" set was
++ * fitted in October 2026 against the Zimtohrli perceptual metric
++ * (google/zimtohrli with the fixes-v1 patches) at -V62, MPEG-1 VBR,
++ * joint stereo, 44.1 kHz, on the 40 clips of the 2014 public multiformat
++ * listening test, with a third of the clips held out of the fit.
++ *
++ * Selection (environment, read once per encoder init):
++ *   HMP3_ZT=0          stock constants (output identical to A1)
++ *   HMP3_ZT=1          Zimtohrli-tuned constants (default for MPEG-1 VBR)
++ *   HMP3_ZT_SET="NAME=value,NAME=value"   override single entries (testing)
++ *   HMP3_ZT_PRINT=1    print the active table to stderr
++ * CBR, MPEG-2/2.5 and every mode other than MPEG-1 VBR always use stock.
++ */
++#ifndef _ZTUNE_H_
++#define _ZTUNE_H_
++
++#ifdef __cplusplus
++extern "C"
++{
++#endif
++
++    enum
++    {
++        ZT_MNR_OFF = 0,     /* VBR MNR offset in mb (100 mb = 1 dB), + = more bits, like a higher -V */
++        ZT_NT_K0,           /* long-block noise target offset (mb) at sfb 0; + = more noise */
++        ZT_NT_K1,           /* ... at sfb 3 */
++        ZT_NT_K2,           /* ... at sfb 6 */
++        ZT_NT_K3,           /* ... at sfb 9 */
++        ZT_NT_K4,           /* ... at sfb 12 */
++        ZT_NT_K5,           /* ... at sfb 15 */
++        ZT_NT_K6,           /* ... at sfb 18 */
++        ZT_NT_K7,           /* ... at sfb 21; linear in between */
++        ZT_SM_SNRMUL,       /* masking offset d = SNRMUL*mean_snr + OFF + ... (1.3) */
++        ZT_SM_OFF,          /* (-850 mb) */
++        ZT_SM_DVTHR,        /* snr ripple threshold (500 mb) */
++        ZT_SM_DMIN,         /* lower clamp of d (-2000 mb) */
++        ZT_SM_DMAX,         /* upper clamp of d (600 mb) */
++        ZT_SM_DADD,         /* constant added to d (300 mb) */
++        ZT_SM_DMREF,        /* high-band tilt dm0 = (DMREF - d) / DMDIV (300) */
++        ZT_SM_DMDIV,        /* (16) */
++        ZT_SM_DMSTART,      /* tilt starts above this coder band (13) */
++        ZT_SM_SNRFLOOR,     /* per-partition snr floor in the mean (-200 mb) */
++        ZT_PE_MUL,          /* pre-echo: allowed mask growth vs previous granule (2.0) */
++        ZT_PE_FLOOR,        /* pre-echo: floor as fraction of current mask (0.1) */
++        ZT_SPR_T1,          /* spreading slope factor, lower masks higher (1.2) */
++        ZT_SPR_T2,          /* spreading slope factor, higher masks lower (1.2) */
++        ZT_SPR_LDT,         /* low-frequency slope increase per bark below 7 bark (0.5/7) */
++        ZT_SPR_HDT,         /* bark above which the downward slope steepens (22.5) */
++        ZT_ALPHA,           /* non-linear (power law) mask summation exponent (0.30) */
++        ZT_ATH_DB,          /* absolute threshold offset in dB (0) */
++        ZT_TEST1,           /* noise target smoothing f/16 toward band average (6) */
++        ZT_DROP_T,          /* dropout prevention below this target snr (300 mb) */
++        ZT_DROP_S,          /* dropout prevention slope (0.375) */
++        ZT_MS_XNT,          /* M/S noise target over min(L,R) target (300 mb) */
++        ZT_MS_SB,           /* extra mid-channel margin when side is below target (200 mb) */
++        ZT_MS_SBN,          /* ... applied to coder bands below this (16) */
++        ZT_MS_BIAS,         /* bias of the M/S decision (0; + = more M/S) */
++        ZT_SHORT_MNR,       /* VBR short-block MNR over long-block MNR (400 mb) */
++        ZT_SBT_OFF,         /* offset added to the short block threshold (0 mb) */
++        ZT_TON_K,           /* tonality: noise target lowered by TON_K*(peak/mean - TON_REF) */
++        ZT_TON_REF,         /*   peak-to-mean ratio (mb) treated as noise-like */
++        ZT_TON_MAX,         /*   largest reduction (mb) */
++        ZT_Q0,              /* quantizer: 0 -> 1 threshold is 0.5 + Q0 in x^(3/4) units (0.0946) */
++        ZT_FLAT_K,          /* flatness: noise target lowered by FLAT_K*(-sfm - FLAT_REF) */
++        ZT_FLAT_REF,        /*   spectral flatness (mb below 0) treated as noise-like */
++        ZT_FLAT_MAX,        /*   largest reduction (mb) */
++        ZT_N
++    };
++
++    extern double zt[ZT_N];
++    extern int zt_mode;         /* 0 = stock, 1 = Zimtohrli-tuned */
++
++    /* select the table; call once per encoder init before the model tables
++       are built. mpeg1_vbr = 1 for MPEG-1 VBR; returns zt_mode */
++    int zt_setup ( int mpeg1_vbr );
++
++    /* command line choice of the table: -1 = default (tuned for MPEG-1 VBR
++       unless HMP3_ZT=0), 0 = stock, 1 = tuned; overrides HMP3_ZT */
++    void zt_force ( int mode );
++
++    /* sets the quantizer's zero threshold (l3math.c) */
++    void l3math_set_q0 ( float q0 );
++
++    /* long-block noise target offset (mb) of coder band i (0..21) */
++    int zt_nt_offset ( int i );
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _ZTUNE_H_ */
+diff --git a/hmp3/src/spdsmr.c b/hmp3/src/spdsmr.c
+index 10b36cd..92505ce 100644
+--- a/hmp3/src/spdsmr.c
++++ b/hmp3/src/spdsmr.c
+@@ -32,6 +32,11 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  model and allocation constants gathered in one tuning
++ *                 table
++ *     2026-11-25  license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */  
+ 
+@@ -56,6 +61,7 @@
+ 
+ #include "balow.h"      // mbLogC
+ #include "hxtypes.h"
++#include "ztune.h"
+ 
+ extern int iframe;      // for testing
+ 
+@@ -214,8 +220,11 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ //  w starts at w+128,  w = absolute thres  w64-128 reserved
+ //
+ 
+-// non-linear summation - must match value used in amodini
+-#define alpha 0.30f
++// non-linear summation - must match value used in amodini (stock 0.30f)
++    const float alpha = ( float ) zt[ZT_ALPHA];
++    const float pe_mul = ( float ) zt[ZT_PE_MUL];       // stock 2.0
++    const float pe_floor = ( float ) zt[ZT_PE_FLOOR];   // stock 0.1f
++    const int snr_floor = ( int ) zt[ZT_SM_SNRFLOOR];   // stock -200
+ 
+     npart = c[64].count;
+ // round up to even, npart can be odd, 
+@@ -254,7 +263,7 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ 
+         if ( snr > 0 )
+             nsnr++;
+-        totsnr += HX_MAX ( -200, snr );
++        totsnr += HX_MAX ( snr_floor, snr );
+         snrvar += abs ( snr - snr0 );
+         snr0 = snr;
+     }
+@@ -262,31 +271,41 @@ spd_smrLongEcho ( float e[64], float esave[64],
+     d = 0;
+     if ( nsnr > 0 )
+     {
+-        d0 = round_to_int ( 1.3f * ( totsnr / npart ) - 850 );
++        // stock: 1.3f, -850, 500, -2000, 600
++        d0 = round_to_int ( ( float ) zt[ZT_SM_SNRMUL] * ( totsnr / npart ) +
++                            ( float ) zt[ZT_SM_OFF] );
+         itmp = snrvar / npart;
+-        dv = HX_MIN ( 500 - itmp, 0 );
++        dv = HX_MIN ( ( int ) zt[ZT_SM_DVTHR] - itmp, 0 );
+         d = d0 + dv;
+-        d = HX_MAX ( d, -2000 );
+-        d = HX_MIN ( d, 600 );
++        d = HX_MAX ( d, ( int ) zt[ZT_SM_DMIN] );
++        d = HX_MIN ( d, ( int ) zt[ZT_SM_DMAX] );
++    }
++    d += ( int ) zt[ZT_SM_DADD];        // 8/16/00 bit rate adjust, stock 300
++    // 8/16/00, stock ( 300 - d ) >> 4, arithmetic shift = floor division
++    {
++        int dmdiv = ( int ) zt[ZT_SM_DMDIV];
++        int num = ( int ) zt[ZT_SM_DMREF] - d;
++        if ( dmdiv == 16 )
++            dm0 = num >> 4;
++        else
++            dm0 = ( int ) floor ( ( double ) num / ( dmdiv > 0 ? dmdiv : 1 ) );
+     }
+-    d += 300;   // 8/16/00 bit rate adjust
+-    dm0 = ( 300 - d ) >> 4;     // 8/16/00
+ 
+     m = 0;
+     itmp = 0;
+     for ( i = 0; i < npart; i += 2 )
+     {
+-        dm = HX_MAX ( dm0 * HX_MAX ( m - 13, 0 ), 0 );
++        dm = HX_MAX ( dm0 * HX_MAX ( m - ( int ) zt[ZT_SM_DMSTART], 0 ), 0 );
+         a = mbExp ( d + dm );
+ 
+         s1 = a * stab[i];
+         t = esave[i];
+-        esave[i] = 2.0 * s1;
++        esave[i] = pe_mul * s1;
+         if ( block_type != 3 )
+         {
+             if ( s1 > t )
+             {   // pre-echo
+-                x = 0.1f * s1;
++                x = pe_floor * s1;
+                 s1 = t;
+                 if ( s1 < x )
+                     s1 = x;
+@@ -295,12 +314,12 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ 
+         s2 = a * stab[i + 1];
+         t = esave[i + 1];
+-        esave[i + 1] = 2.0f * s2;
++        esave[i + 1] = pe_mul * s2;
+         if ( block_type != 3 )
+         {
+             if ( s2 > t )
+             {
+-                x = 0.1f * s2;
++                x = pe_floor * s2;
+                 s2 = t;
+                 if ( s2 < x )
+                     s2 = x;
+diff --git a/hmp3/src/test/tomp3.cpp b/hmp3/src/test/tomp3.cpp
+index baae2e4..580aa44 100644
+--- a/hmp3/src/test/tomp3.cpp
++++ b/hmp3/src/test/tomp3.cpp
+@@ -32,10 +32,21 @@
+  *    http://www.helixcommunity.org/content/tck  
+  *  
+  * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
++ *     2026-10-30  quantizer zero-threshold and in-band flatness tuning
++ *                 entries; short blocks keep the stock noise target;
++ *                 recalibration (ZT1.1)
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-06  per-band error map in -E1Z
++ *     2026-11-25  source-availability notice and Object Code Notice in the
++ *                 startup banner; license and change notices
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+-const char versionstring[24] = "5.2.4, 2024-05-31";
++const char versionstring[32] = "5.2.4+A1+ZT1.1+E1+PBM 20261106";
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -60,6 +71,7 @@ const char versionstring[24] = "5.2.4, 2024-05-31";
+ #include "pcmhpm.h"     // parse wave file header
+ 
+ #include "mp3enc.h"     //  Mp3Enc Class
++#include "ztune.h"      // zt_force (-E1 uses the stock model, -E1Z ZT1.1)
+ 
+ #if defined(_WIN32) && defined(_M_IX86) && !defined(WINCE)
+ /* timing test Pentium only */
+@@ -335,6 +347,9 @@ main ( int argc, char *argv_real[] )
+ 
+ 	fprintf (stderr, "\n hmp3 MPEG Layer III audio encoder %s"
+ 		"\n Utilizing the Helix MP3 encoder, Copyright 1995-2005 RealNetworks, Inc."
++		"\n Helix DNA Client technology included. Copyright (c) RealNetworks, Inc., 1995-2002. All rights reserved."
++		"\n Ultra MP3 Encoder (proof of concept). Source code under the RealNetworks Public Source License:"
++		"\n https://github.com/IgorCv2/hmp3/releases"
+ 		"\n\n With contributions from HydrogenAudio members."
+ 		"\n"
+ 		"\n Usage:  hmp3 <input> <output> [options]"
+@@ -348,6 +363,7 @@ main ( int argc, char *argv_real[] )
+ 		"\n           -C -X -O"
+ 		"\n           -D -IL -Qquick -Ffreq_limit -Ucpu_select -TXtest1"
+ 		"\n           -SBTshort_block_threshold -EC"
++		"\n           -E1 / -E1Z  Zimtohrli-scored allocation search (slow)"
+ 		"\n           -h (detailed help)\n\n", versionstring );
+ 	filename = default_file;
+ 	fileout = default_outfile;
+@@ -413,6 +429,12 @@ main ( int argc, char *argv_real[] )
+ 			case 'E':
+ 				if ( ( argv[i][2] == 'c' ) || ( argv[i][2] == 'C' ) )
+ 					ec_display_flag = 1;
++				if ( argv[i][2] == '1' )
++				{	// E1 search: -E1 on the stock (A1) model, -E1Z on ZT1.1
++					// (with the per-band error map try)
++					e1_cli ( 1 );
++					zt_force ( ( ( argv[i][3] == 'z' ) || ( argv[i][3] == 'Z' ) ) ? 1 : 0 );
++				}
+ 				break;
+ 
+ 			case 'h':
+@@ -1039,6 +1061,8 @@ ff_encode ( const fn_char *filename, const fn_char *fileout, E_CONTROL *ec0 )
+ 	print_progress ( &Encode, in_bytes, out_bytes, ( !stop_encoder ? 100 : (int)(in_bytes*100. / indatasize) ) );
+ 
+ 	Encode.a1_print_stats ( stderr );	// only with HMP3_A1STATS=1
++	if ( getenv ( "HMP3_E1STATS" ) && atoi ( getenv ( "HMP3_E1STATS" ) ) )
++		Encode.e1_print ( stderr );
+ 
+ 	fprintf (stderr, "\n-------------------------------------------------------------------------------");
+ 	/* fprintf (stderr, "\n Compress Ratio %3.6f%%", out_bytes*100./indatasize ); */
+@@ -1160,10 +1184,27 @@ out_usage (  )
+ 	"\n          short_block_threshold, default = 700"
+ 	"\n          Lower values mean increased sensitivity to transients."
+ 	"\nEC        Display Encoder Setting"
++	"\nE1        E1 search (MPEG-1 VBR): every long granule is quantized with 8 noise"
++	"\n          target offsets (-4..+3 dB), each try is decoded inside the encoder"
++	"\n          and scored with Zimtohrli, and the best quality-per-bit try is kept."
++	"\n          -E1 runs it on the stock Helix (A1) model, -E1Z on the ZT1.1 model,"
++	"\n          where a 9th try mixes, band by band, the offsets that did best in"
++	"\n          each band (per-band error map). Bit weight calibrated so -V61 keeps"
++	"\n          A1's -V61 bitrate. Per second of audio, one core with AVX2: -E1"
++	"\n          about 0.65 s, -E1Z about 0.75 s (about 40%% more without AVX2)."
+ 	"\n"
+ 	"\nEnvironment (MPEG-1 VBR): lossless re-coding of every frame (A1) is on."
+ 	"\n          HMP3_A1=0 stock packing, HMP3_A1=1 keep each global_gain"
+-	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary\n" );
++	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary"
++	"\nEnvironment (MPEG-1 VBR joint stereo): Zimtohrli-tuned model (ZT1.1) is on."
++	"\n          HMP3_ZT=0 stock Helix model and allocation (output identical to A1),"
++	"\n          HMP3_ZT_PRINT=1 print the tuning table, HMP3_ZT_SET=NAME=v,... test values"
++	"\nEnvironment for E1: HMP3_E1=1 same as -E1 (model from HMP3_ZT), HMP3_E1STATS=1"
++	"\n          summary, HMP3_E1_MU=x bit weight, HMP3_E1_CAND=-400,...,300 offsets in"
++	"\n          1/100 dB, HMP3_E1_GUARD=1.25 local loss limit for tries with fewer bits,"
++	"\n          HMP3_E1_ATT=0.5 attack level (x short block threshold) for transient"
++	"\n          protection, HMP3_E1_BANDS=0 -E1Z without the per-band map (the"
++	"\n          previous -E1Z), HMP3_E1_NOAVX2=1 force the SSE2 path\n" );
+ 
+ 	return 0;
+ }
+diff --git a/hmp3/src/ztune.c b/hmp3/src/ztune.c
+new file mode 100644
+index 0000000..1c339bf
+--- /dev/null
++++ b/hmp3/src/ztune.c
+@@ -0,0 +1,252 @@
++/* ***** BEGIN LICENSE BLOCK *****  
++ *   
++ * Portions Copyright (c) 1995-2005 RealNetworks, Inc. All Rights Reserved.  
++ * Portions Copyright (c) 2026 Igor (https://github.com/IgorCv2). All Rights Reserved.  
++ *       
++ * The contents of this file, and the files included with this file, 
++ * are subject to the current version of the RealNetworks Public 
++ * Source License (the "RPSL") available at 
++ * http://www.helixcommunity.org/content/rpsl unless you have licensed 
++ * the file under the current version of the RealNetworks Community 
++ * Source License (the "RCSL") available at 
++ * http://www.helixcommunity.org/content/rcsl, in which case the RCSL 
++ * will apply. You may also obtain the license terms directly from 
++ * RealNetworks.  You may not use this file except in compliance with 
++ * the RPSL or, if you have a valid RCSL with RealNetworks applicable 
++ * to this file, the RCSL.  Please see the applicable RPSL or RCSL for 
++ * the rights, obligations and limitations governing use of the 
++ * contents of the file. 
++ *   
++ * This file is part of the Helix DNA Technology. RealNetworks is the 
++ * developer of the Original Code and owns the copyrights in the 
++ * portions it created. 
++ *   
++ * This file, and the files included with this file, is distributed 
++ * and made available on an 'AS IS' basis, WITHOUT WARRANTY OF ANY 
++ * KIND, EITHER EXPRESS OR IMPLIED, AND REALNETWORKS HEREBY DISCLAIMS 
++ * ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES 
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET 
++ * ENJOYMENT OR NON-INFRINGEMENT. 
++ *  
++ * Technology Compatibility Kit Test Suite(s) Location:  
++ *    http://www.helixcommunity.org/content/tck  
++ *  
++ * Contributor(s):  
++ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
++ *   Changes to this file:
++ *     2026-10-30  created: model and allocation constants gathered in one
++ *                 tuning table; quantizer zero-threshold and in-band
++ *                 flatness tuning entries; Zimtohrli-tuned table values
++ *                 (ZT1); short blocks keep the stock noise target;
++ *                 recalibration (ZT1.1)
++ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
++ *                 -E1Z)
++ *     2026-11-25  license and change notices
++ *   
++ * ***** END LICENSE BLOCK ***** */  
++
++/*
++ * ztune.c - tuning tables for the Helix MP3 encoder, see pub/ztune.h
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ztune.h"
++
++typedef struct
++{
++    const char *name;
++    double stock;
++} ZT_DEF;
++
++static const ZT_DEF zt_def[ZT_N] = {
++    { "MNR_OFF", 0.0 },
++    { "NT_K0", 0.0 }, { "NT_K1", 0.0 }, { "NT_K2", 0.0 }, { "NT_K3", 0.0 },
++    { "NT_K4", 0.0 }, { "NT_K5", 0.0 }, { "NT_K6", 0.0 }, { "NT_K7", 0.0 },
++    { "SM_SNRMUL", 1.3 },
++    { "SM_OFF", -850.0 },
++    { "SM_DVTHR", 500.0 },
++    { "SM_DMIN", -2000.0 },
++    { "SM_DMAX", 600.0 },
++    { "SM_DADD", 300.0 },
++    { "SM_DMREF", 300.0 },
++    { "SM_DMDIV", 16.0 },
++    { "SM_DMSTART", 13.0 },
++    { "SM_SNRFLOOR", -200.0 },
++    { "PE_MUL", 2.0 },
++    { "PE_FLOOR", 0.1 },
++    { "SPR_T1", 1.2 },
++    { "SPR_T2", 1.2 },
++    { "SPR_LDT", 0.5 / 7.0 },
++    { "SPR_HDT", 22.5 },
++    { "ALPHA", 0.30 },
++    { "ATH_DB", 0.0 },
++    { "TEST1", 6.0 },
++    { "DROP_T", 300.0 },
++    { "DROP_S", 0.375 },
++    { "MS_XNT", 300.0 },
++    { "MS_SB", 200.0 },
++    { "MS_SBN", 16.0 },
++    { "MS_BIAS", 0.0 },
++    { "SHORT_MNR", 400.0 },
++    { "SBT_OFF", 0.0 },
++    { "TON_K", 0.0 },
++    { "TON_REF", 0.0 },
++    { "TON_MAX", 0.0 },
++    { "Q0", 0.0946 },
++    { "FLAT_K", 0.0 },
++    { "FLAT_REF", 600.0 },
++    { "FLAT_MAX", 0.0 },
++};
++
++/* Zimtohrli-tuned values: entries not listed here keep their stock value.
++   Filled in from the fit (see the README for how it was made). */
++typedef struct
++{
++    int id;
++    double value;
++} ZT_SETV;
++
++static const ZT_SETV zt_tuned[] = {
++    { ZT_MNR_OFF, -245.0 },   /* calibration: -V62 keeps A1's bitrate on the 40 clips, stock 0.0 */
++    { ZT_NT_K0, -25.0 },   /* noise target offset, mb (+ = more noise): sfb 0, ~80 Hz, stock 0 */
++    { ZT_NT_K1, -87.0 },   /* ... sfb 3, ~0.5 kHz, stock 0 */
++    { ZT_NT_K2, -17.0 },   /* ... sfb 6, ~1.0 kHz, stock 0 */
++    { ZT_NT_K3, 99.0 },   /* ... sfb 9, ~1.8 kHz, stock 0 */
++    { ZT_NT_K4, -130.0 },   /* ... sfb 12, ~3.1 kHz, stock 0 */
++    { ZT_NT_K5, -34.0 },   /* ... sfb 15, ~5.7 kHz, stock 0 */
++    { ZT_NT_K6, -4.0 },   /* ... sfb 18, ~10 kHz, stock 0 */
++    { ZT_NT_K7, 37.0 },   /* ... sfb 21, 16 kHz; linear in between, stock 0 */
++    { ZT_SM_SNRMUL, 0.95 },   /* granule masking offset: weight of mean snr, stock 1.3 */
++    { ZT_SM_OFF, -831.0 },   /* granule masking offset: constant, mb, stock -850 */
++    { ZT_SM_DVTHR, 624.0 },   /* granule masking offset: snr ripple threshold, mb, stock 500 */
++    { ZT_SM_DMREF, 482.0 },   /* high-band masking tilt reference, mb, stock 300 */
++    { ZT_SM_DMDIV, 26.0 },   /* high-band masking tilt divisor, stock 16 */
++    { ZT_SM_DMSTART, 16.0 },   /* high-band masking tilt start band, stock 13 */
++    { ZT_PE_FLOOR, 0.096 },   /* pre-echo floor (fraction of mask), stock 0.1 */
++    { ZT_SPR_T1, 1.62 },   /* spreading slope, lower bands masking higher, stock 1.2 */
++    { ZT_SPR_T2, 1.25 },   /* spreading slope, higher bands masking lower, stock 1.2 */
++    { ZT_SPR_LDT, 0.119 },   /* spreading slope increase below 7 bark, stock 0.07142857142857142 */
++    { ZT_SPR_HDT, 21.5 },   /* bark above which the downward slope steepens, stock 22.5 */
++    { ZT_ATH_DB, -7.9 },   /* absolute threshold of hearing in the model, dB, stock 0.0 */
++    { ZT_DROP_T, 285.0 },   /* dropout protection threshold, mb, stock 300 */
++    { ZT_DROP_S, 0.24 },   /* dropout protection slope, stock 0.375 */
++    { ZT_MS_XNT, 356.0 },   /* M/S: noise target over min(L,R), mb, stock 300 */
++    { ZT_MS_SB, 245.0 },   /* M/S: extra mid margin when side is below target, mb, stock 200 */
++    { ZT_MS_SBN, 21.0 },   /* M/S: ... applied below this coder band, stock 16 */
++    { ZT_TON_K, 0.046 },   /* tonal bands: noise target reduction per mb of peak/mean, stock 0.0 */
++    { ZT_TON_REF, 500.0 },   /* tonal bands: peak/mean treated as noise-like, mb, stock 0 */
++    { ZT_TON_MAX, 500.0 },   /* tonal bands: largest reduction, mb, stock 0 */
++    { ZT_Q0, 0.133 },   /* quantizer 0 -> 1 threshold offset, stock 0.0946 */
++    { -1, 0.0 }                 /* end */
++};
++
++double zt[ZT_N];
++int zt_mode = 0;
++static int zt_forced = -1;
++
++void
++zt_force ( int mode )
++{
++    zt_forced = mode;
++}
++
++static int nt_off[22];
++
++static void
++zt_apply_env_set ( const char *s )
++{
++    char buf[4096];
++    char *tok, *end, *eq;
++    int i, n;
++
++    if ( s == NULL )
++        return;
++    strncpy ( buf, s, sizeof ( buf ) - 1 );
++    buf[sizeof ( buf ) - 1] = 0;
++    n = ( int ) strlen ( buf );
++    for ( i = 0; i < n; i++ )
++        if ( buf[i] == ',' || buf[i] == ';' || buf[i] == ' ' )
++            buf[i] = 0;
++    for ( tok = buf; tok < buf + n; tok = end + 1 )
++    {
++        end = tok + strlen ( tok );
++        if ( *tok == 0 )
++            continue;
++        eq = strchr ( tok, '=' );
++        if ( eq == NULL )
++            continue;
++        *eq = 0;
++        for ( i = 0; i < ZT_N; i++ )
++        {
++            if ( strcmp ( tok, zt_def[i].name ) == 0 )
++            {
++                zt[i] = atof ( eq + 1 );
++                break;
++            }
++        }
++        if ( i == ZT_N )
++            fprintf ( stderr, "\n HMP3_ZT_SET: unknown name %s", tok );
++    }
++}
++
++int
++zt_setup ( int mpeg1_vbr )
++{
++    int i, k;
++    const char *e;
++    static const int knot[8] = { 0, 3, 6, 9, 12, 15, 18, 21 };
++
++    for ( i = 0; i < ZT_N; i++ )
++        zt[i] = zt_def[i].stock;
++
++    zt_mode = mpeg1_vbr ? 1 : 0;
++    e = getenv ( "HMP3_ZT" );
++    if ( e != NULL && e[0] == '0' )
++        zt_mode = 0;
++    if ( zt_forced >= 0 )
++        zt_mode = mpeg1_vbr ? zt_forced : 0;
++
++    if ( zt_mode )
++    {
++        for ( i = 0; zt_tuned[i].id >= 0; i++ )
++            zt[zt_tuned[i].id] = zt_tuned[i].value;
++        zt_apply_env_set ( getenv ( "HMP3_ZT_SET" ) );
++    }
++
++    l3math_set_q0 ( ( float ) zt[ZT_Q0] );
++
++    /* noise target offsets per coder band, linear between knots */
++    for ( k = 0; k < 7; k++ )
++    {
++        for ( i = knot[k]; i <= knot[k + 1]; i++ )
++        {
++            double a = zt[ZT_NT_K0 + k], b = zt[ZT_NT_K0 + k + 1];
++            double f = ( double ) ( i - knot[k] ) / ( knot[k + 1] - knot[k] );
++            double v = a + f * ( b - a );
++            nt_off[i] = ( int ) ( v < 0 ? v - 0.5 : v + 0.5 );
++        }
++    }
++
++    e = getenv ( "HMP3_ZT_PRINT" );
++    if ( e != NULL && e[0] == '1' )
++    {
++        fprintf ( stderr, "\n ztune mode %d:", zt_mode );
++        for ( i = 0; i < ZT_N; i++ )
++            fprintf ( stderr, "%s%s=%g", ( i % 6 ) ? " " : "\n   ",
++                      zt_def[i].name, zt[i] );
++        fprintf ( stderr, "\n" );
++    }
++    return zt_mode;
++}
++
++int
++zt_nt_offset ( int i )
++{
++    if ( i < 0 )
++        i = 0;
++    if ( i > 21 )
++        i = 21;
++    return nt_off[i];
++}

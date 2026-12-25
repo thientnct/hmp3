@@ -1,0 +1,54 @@
+From eee15c1706621a4b0402f433de570668c2e4e2e9 Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 30 Oct 2026 02:30:52 +0000
+Subject: [PATCH 03/12] ZT1: Zimtohrli-tuned table for MPEG-1 VBR joint stereo
+ (fitted at -V62 on the 2014 multiformat test clips)
+
+---
+ hmp3/src/ztune.c | 30 ++++++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/hmp3/src/ztune.c b/hmp3/src/ztune.c
+index 4e8b189..e12aca8 100644
+--- a/hmp3/src/ztune.c
++++ b/hmp3/src/ztune.c
+@@ -62,6 +62,36 @@ typedef struct
+ } ZT_SETV;
+ 
+ static const ZT_SETV zt_tuned[] = {
++    { ZT_MNR_OFF, -233.0 },   /* calibration: -V62 keeps A1's bitrate on the 40 clips, stock 0.0 */
++    { ZT_NT_K0, -25.0 },   /* noise target offset, mb (+ = more noise): sfb 0, ~80 Hz, stock 0 */
++    { ZT_NT_K1, -87.0 },   /* ... sfb 3, ~0.5 kHz, stock 0 */
++    { ZT_NT_K2, -17.0 },   /* ... sfb 6, ~1.0 kHz, stock 0 */
++    { ZT_NT_K3, 99.0 },   /* ... sfb 9, ~1.8 kHz, stock 0 */
++    { ZT_NT_K4, -130.0 },   /* ... sfb 12, ~3.1 kHz, stock 0 */
++    { ZT_NT_K5, -34.0 },   /* ... sfb 15, ~5.7 kHz, stock 0 */
++    { ZT_NT_K6, -4.0 },   /* ... sfb 18, ~10 kHz, stock 0 */
++    { ZT_NT_K7, 37.0 },   /* ... sfb 21, 16 kHz; linear in between, stock 0 */
++    { ZT_SM_SNRMUL, 0.95 },   /* granule masking offset: weight of mean snr, stock 1.3 */
++    { ZT_SM_OFF, -831.0 },   /* granule masking offset: constant, mb, stock -850 */
++    { ZT_SM_DVTHR, 624.0 },   /* granule masking offset: snr ripple threshold, mb, stock 500 */
++    { ZT_SM_DMREF, 482.0 },   /* high-band masking tilt reference, mb, stock 300 */
++    { ZT_SM_DMDIV, 26.0 },   /* high-band masking tilt divisor, stock 16 */
++    { ZT_SM_DMSTART, 16.0 },   /* high-band masking tilt start band, stock 13 */
++    { ZT_PE_FLOOR, 0.096 },   /* pre-echo floor (fraction of mask), stock 0.1 */
++    { ZT_SPR_T1, 1.62 },   /* spreading slope, lower bands masking higher, stock 1.2 */
++    { ZT_SPR_T2, 1.25 },   /* spreading slope, higher bands masking lower, stock 1.2 */
++    { ZT_SPR_LDT, 0.119 },   /* spreading slope increase below 7 bark, stock 0.07142857142857142 */
++    { ZT_SPR_HDT, 21.5 },   /* bark above which the downward slope steepens, stock 22.5 */
++    { ZT_ATH_DB, -7.9 },   /* absolute threshold of hearing in the model, dB, stock 0.0 */
++    { ZT_DROP_T, 285.0 },   /* dropout protection threshold, mb, stock 300 */
++    { ZT_DROP_S, 0.24 },   /* dropout protection slope, stock 0.375 */
++    { ZT_MS_XNT, 356.0 },   /* M/S: noise target over min(L,R), mb, stock 300 */
++    { ZT_MS_SB, 245.0 },   /* M/S: extra mid margin when side is below target, mb, stock 200 */
++    { ZT_MS_SBN, 21.0 },   /* M/S: ... applied below this coder band, stock 16 */
++    { ZT_TON_K, 0.046 },   /* tonal bands: noise target reduction per mb of peak/mean, stock 0.0 */
++    { ZT_TON_REF, 500.0 },   /* tonal bands: peak/mean treated as noise-like, mb, stock 0 */
++    { ZT_TON_MAX, 500.0 },   /* tonal bands: largest reduction, mb, stock 0 */
++    { ZT_Q0, 0.133 },   /* quantizer 0 -> 1 threshold offset, stock 0.0946 */
+     { -1, 0.0 }                 /* end */
+ };
+ 
+-- 
+2.43.0
+

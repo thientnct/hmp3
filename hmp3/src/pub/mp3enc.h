@@ -32,6 +32,12 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
+ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
+ *                 -E1Z)
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */
 
@@ -64,6 +70,7 @@
 #include "srcc.h"       // sample rate converstion
 
 #include "a1pack.h"     // A1 lossless re-coding (MPEG-1 VBR)
+#include "e1.h"         // E1 Zimtohrli-scored allocation search
 
 typedef struct
 {
@@ -142,6 +149,7 @@ class CMp3Enc
     //=== test routine
     void out_stats (  );
     void a1_print_stats ( FILE * f );   // A1 re-coding summary, if A1 ran
+    void e1_print ( FILE * f ); // E1 summary, with HMP3_E1STATS=1
 
 //-data------------------------------------------------
   private:
@@ -401,6 +409,16 @@ class CMp3Enc
     int L3_pack_head ( unsigned char *bs_out, int pad_flag, int mode_ext );
     int L3_pack_head_vbr ( unsigned char *bs_out, int pad_flag,
                            int mode_ext );
+
+// E1: per-granule allocation search scored by Zimtohrli (HMP3_E1=1)
+    E1 *e1;
+    CBitAllo3 *e1_ba_save;      // allocator state before the tries
+    float e1_xsave[2][576];     // xr before the tries (allocation alters it)
+    int e1_att[2];              // attack measure of granule igr
+    int e1_att_next[2];         // ... of the granule after igr
+    int e1_att_pending;
+    void e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
+                    int bit_pool, int ms );
 
 // A1
     void a1_reset (  );

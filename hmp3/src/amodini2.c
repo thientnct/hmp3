@@ -32,6 +32,11 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-30  model and allocation constants gathered in one tuning
+ *                 table
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */  
 
@@ -48,6 +53,7 @@
 #include "balow.h"      // sf band table generator
 
 #include "hxtypes.h"
+#include "ztune.h"
 
 static const int rate_table[2][3] = {
     { 22050, 24000, 16000 },
@@ -212,11 +218,11 @@ spread_barkPSX ( float bz0, float bz )
 
 // conv_coef[i] = [bz = bval[i]]
 
-    t1 = 1.2;
-    t2 = 1.2;
+    t1 = zt[ZT_SPR_T1];     // stock 1.2
+    t2 = zt[ZT_SPR_T2];     // stock 1.2
 
 //dt = 0.125*(4.0 - bz0);
-    dt = ( 0.5 / 7.0 ) * ( 7.0 - bz0 );
+    dt = zt[ZT_SPR_LDT] * ( 7.0 - bz0 );   // stock ( 0.5 / 7.0 )
     if ( dt < 0.0 )
         dt = 0.0;
     t1 = t1 + dt;
@@ -225,7 +231,7 @@ spread_barkPSX ( float bz0, float bz )
 // decrease high masking low at high freqs
 // this helps dip at 13KHz on white noise
 // besides, abs thres starts to soar at 13KHz
-    dt = bz0 - 22.5;
+    dt = bz0 - zt[ZT_SPR_HDT];     // stock 22.5
     if ( dt < 0.0 )
         dt = 0.0;
     t2 = t2 + dt;
@@ -878,6 +884,8 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],    
         athres[i] =
             finterp_fnc ( freq_absthres,
                           freq ) * ( partLong[i + 1] - partLong[i] );
+        if ( zt[ZT_ATH_DB] != 0.0 )
+            athres[i] *= ( float ) pow ( 10.0, 0.1 * zt[ZT_ATH_DB] );
     }
     snr_factor[i] = 1.0f;
     bval[i] = bval[i - 1];
@@ -898,11 +906,11 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],    
     assert ( ntot <= ( 2200 - 128 ) );
 
 // adjust coefs for non-linear summation
-#define alpha 0.30      // alpha factor must agree with SpdSmr.c
+// alpha factor must agree with SpdSmr.c, stock 0.30
     for ( i = 128; i < ( ntot + 128 ); i++ )
     {
         if ( w_spdLong[i] > 0.0f )
-            w_spdLong[i] = pow ( w_spdLong[i], alpha );
+            w_spdLong[i] = pow ( w_spdLong[i], zt[ZT_ALPHA] );
     }
 
 // insert norm factor in w_spd

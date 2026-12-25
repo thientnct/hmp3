@@ -1,0 +1,100 @@
+From 5d72251f8a881e71803ae5da7aab527158156b48 Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 30 Oct 2026 02:36:20 +0000
+Subject: [PATCH 04/12] README: ZT1 results, table and caveats
+
+---
+ README.md | 80 +++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 80 insertions(+)
+
+diff --git a/README.md b/README.md
+index 4f5f282..cbae0de 100644
+--- a/README.md
++++ b/README.md
+@@ -56,3 +56,83 @@ about twice as long. See `hmp3/src/pub/a1pack.h`.
+ * `HMP3_A1STATS=1` prints what the re-coding changed.
+ 
+   `HMP3_A1STATS=1 hmp3 input.wav output.mp3 -V65`
++
++## Zimtohrli-tuned model (ZT1)
++
++Helix's psychoacoustic model and bit allocation run on constants that were set by
++hand around 1999–2000. ZT1 gathers them, plus a few new offsets, in one
++43-entry table (`hmp3/src/ztune.c`, `hmp3/src/pub/ztune.h`) and re-fits 28
++entries against the Zimtohrli perceptual metric
++(google/zimtohrli with the fixes-v1 patches). The fit was done at
++`-V62` (MPEG-1 VBR, joint stereo, 44.1 kHz) on the 40 clips of the 2014 public
++multiformat listening test. A1 re-coding stays on and stays lossless on top.
++
++ZT1 is used for MPEG-1 VBR in joint stereo, the default mode. CBR, `-M0`,
++`-M2`, `-M3` and MPEG-2/2.5 rates keep the stock constants.
++
++* `HMP3_ZT=0` gives the stock model: output byte-identical to the A1 encoder
++  (checked on all 40 clips at -V20, -V62, -V100 -HF2, -V150, -B64, -M0, -M3).
++* `HMP3_ZT_PRINT=1` prints the active table.
++* `HMP3_ZT_SET="NAME=value,..."` overrides entries, for experiments.
++
++### Results at -V62 on the 40 clips (decoded with ffmpeg, Zimtohrli per channel)
++
++| Clips | A1 kb/s | ZT1 kb/s | Zimtohrli distance, geometric mean | Clips better | A1 bitrate for ZT1's score |
++|---|---|---|---|---|---|
++| all 40 | 138.5 | 138.5 | 6.51e-4 → 5.70e-4 (−12.5%) | 35 of 40 | 147.4 kb/s (ZT1 saves 6.0%) |
++| 27 used in the fit | 137.6 | 137.2 | −10.8% | 23 of 27 | saves 5.5% |
++| 13 held out of the fit | 140.9 | 141.9 | −15.8% | 12 of 13 | saves 7.1% |
++
++The ZT1 table was calibrated (`MNR_OFF`) so that -V62 keeps A1's average
++bitrate on these clips. The same table also keeps the bitrate of -V40, -V50,
++-V74 and -V100 within 1% and lowers the Zimtohrli distance by 11–14% there,
++but only -V62 was fitted. The worst clip is 4.7% worse (it got 4.7% fewer
++bits); the best is 37.5% better. Encoding is about 10% slower than A1.
++Block switching, M/S decisions and the 16 kHz bandwidth are unchanged.
++
++Where the bits moved (noise-to-signal ratio averaged over the clips): about
++0.3–0.9 dB less noise and fewer spectral holes from 8 to 16 kHz, paid for by
++0.7–1.2 dB more noise between 1.2 and 2.5 kHz and below 200 Hz.
++
++### What changed
++
++| Entry | Stock | ZT1 | In plain words |
++|---|---|---|---|
++| ATH_DB | 0 | −7.9 dB | Hearing threshold in the model is 7.9 dB lower: quiet detail is kept as if played louder |
++| DROP_T, DROP_S | 300, 0.375 | 285, 0.24 | Bands close to their noise limit keep a higher minimum signal-to-noise target: fewer bands drop out |
++| MS_SBN, MS_SB, MS_XNT | 16, 200, 300 | 21, 245, 356 | M/S: the extra mid-channel margin now covers all bands up to 16 kHz (was up to 6.2 kHz); the shared M/S noise target is 0.56 dB looser |
++| SPR_T1, SPR_T2 | 1.2, 1.2 | 1.62, 1.25 | Masking spreads less far from a loud band, mainly toward higher frequencies |
++| SPR_LDT, SPR_HDT | 0.071, 22.5 | 0.119, 21.5 | ... less again below about 700 Hz, and higher bands mask lower ones less from about 8 kHz up (was 10 kHz) |
++| SM_SNRMUL, SM_OFF, SM_DVTHR | 1.3, −850, 500 | 0.95, −831, 624 | The per-granule masking offset reacts less strongly to how dense or peaky each granule's spectrum is |
++| SM_DMREF, SM_DMDIV, SM_DMSTART | 300, 16, 13 | 482, 26, 16 | The extra masking assumed in the top bands starts above 7.5 kHz (was 4.2 kHz) and depends less on the granule's offset |
++| NT_K0..K7 | 0 | −25, −87, −17, +99, −130, −34, −4, +37 mb | Per-band noise targets (80 Hz … 16 kHz), in 1/100 dB; + allows more noise |
++| Q0 | 0.0946 | 0.133 | Very small values are rounded to zero a little more often; the bits go elsewhere |
++| TON_K | 0 | 0.046 | Bands with a peaky spectrum get a slightly lower noise target |
++| PE_FLOOR | 0.1 | 0.096 | Pre-echo control in long blocks, marginally stricter |
++| MNR_OFF | 0 | −233 mb | Calibration: -V62 keeps A1's bitrate |
++
++Kept at stock on purpose, although Zimtohrli would have liked to move them: the
++pre-echo growth limit (PE_MUL, never weaker than stock), the short block
++threshold and the short-block noise margin (Zimtohrli rewards fewer and cheaper
++short blocks, which risks pre-echo), and the 16 kHz bandwidth at -V62 (Zimtohrli
++rewards content above 16 kHz strongly: the original lowpassed at 16 kHz already
++scores about 28% of A1's distance on a typical clip, but whether that is audible
++is for a listening test to decide).
++
++### How it was fitted
++
++Each candidate table was first re-calibrated to A1's total bitrate on the 27
++fitting clips, then scored as the mean log ratio of its Zimtohrli distance to
++A1's per clip, plus a penalty for every clip that got worse and a small pull
++toward the stock values. A CMA-ES search ran 19 generations of 14 candidates
++over 28 entries; the final table is the mean of the 8 best candidates,
++rounded, then calibrated on all 40 clips. The 13 held-out clips were never used
++in the search. Scripts: `tools/zimtohrli-eval`.
++
++### Caveats
++
++Zimtohrli is one metric with one listener model; ZT1 has not been listened to.
++At this bitrate its MOS mapping saturates (4.83 → 4.85), so distances are
++compared on a log scale. The biggest changes per clip (speech, Shinsho pool,
++Jupiter, Girl In The Fire) and the clips that got fewer bits (Have big
++expensive car, Only Time, With Love, Asleep) are the first ones to ABX.
+-- 
+2.43.0
+

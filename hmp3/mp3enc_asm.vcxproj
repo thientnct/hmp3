@@ -1,4 +1,13 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Part of the Helix MP3 Encoder, subject to the RealNetworks Public Source
+  License; see LICENSE.txt and RPSL.txt in this directory.
+  Modified by Igor (https://github.com/IgorCv2) for the Ultra MP3 Encoder:
+    2026-10-04  added src\a1pack.c (lossless re-coding)
+    2026-10-30  added src\ztune.c (tuning table)
+    2026-10-31  added src\e1.c, src\e1dec.c, src\e1zim.c (allocation search)
+    2026-11-25  this notice
+-->
 <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -115,6 +124,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\a1pack.c" />
+    <ClCompile Include="src\ztune.c" />
+    <ClCompile Include="src\e1.c" />
+    <ClCompile Include="src\e1dec.c" />
+    <ClCompile Include="src\e1zim.c" />
     <ClCompile Include="src\amodini2.c" />
     <ClCompile Include="src\bitallo.cpp" />
     <ClCompile Include="src\bitallo1.cpp" />

@@ -32,6 +32,11 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-30  model and allocation constants gathered in one tuning
+ *                 table
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */  
 
@@ -56,6 +61,7 @@
 
 #include "balow.h"      // mbLogC
 #include "hxtypes.h"
+#include "ztune.h"
 
 extern int iframe;      // for testing
 
@@ -214,8 +220,11 @@ spd_smrLongEcho ( float e[64], float esave[64],
 //  w starts at w+128,  w = absolute thres  w64-128 reserved
 //
 
-// non-linear summation - must match value used in amodini
-#define alpha 0.30f
+// non-linear summation - must match value used in amodini (stock 0.30f)
+    const float alpha = ( float ) zt[ZT_ALPHA];
+    const float pe_mul = ( float ) zt[ZT_PE_MUL];       // stock 2.0
+    const float pe_floor = ( float ) zt[ZT_PE_FLOOR];   // stock 0.1f
+    const int snr_floor = ( int ) zt[ZT_SM_SNRFLOOR];   // stock -200
 
     npart = c[64].count;
 // round up to even, npart can be odd, 
@@ -254,7 +263,7 @@ spd_smrLongEcho ( float e[64], float esave[64],
 
         if ( snr > 0 )
             nsnr++;
-        totsnr += HX_MAX ( -200, snr );
+        totsnr += HX_MAX ( snr_floor, snr );
         snrvar += abs ( snr - snr0 );
         snr0 = snr;
     }
@@ -262,31 +271,41 @@ spd_smrLongEcho ( float e[64], float esave[64],
     d = 0;
     if ( nsnr > 0 )
     {
-        d0 = round_to_int ( 1.3f * ( totsnr / npart ) - 850 );
+        // stock: 1.3f, -850, 500, -2000, 600
+        d0 = round_to_int ( ( float ) zt[ZT_SM_SNRMUL] * ( totsnr / npart ) +
+                            ( float ) zt[ZT_SM_OFF] );
         itmp = snrvar / npart;
-        dv = HX_MIN ( 500 - itmp, 0 );
+        dv = HX_MIN ( ( int ) zt[ZT_SM_DVTHR] - itmp, 0 );
         d = d0 + dv;
-        d = HX_MAX ( d, -2000 );
-        d = HX_MIN ( d, 600 );
+        d = HX_MAX ( d, ( int ) zt[ZT_SM_DMIN] );
+        d = HX_MIN ( d, ( int ) zt[ZT_SM_DMAX] );
     }
-    d += 300;   // 8/16/00 bit rate adjust
-    dm0 = ( 300 - d ) >> 4;     // 8/16/00
+    d += ( int ) zt[ZT_SM_DADD];        // 8/16/00 bit rate adjust, stock 300
+    // 8/16/00, stock ( 300 - d ) >> 4, arithmetic shift = floor division
+    {
+        int dmdiv = ( int ) zt[ZT_SM_DMDIV];
+        int num = ( int ) zt[ZT_SM_DMREF] - d;
+        if ( dmdiv == 16 )
+            dm0 = num >> 4;
+        else
+            dm0 = ( int ) floor ( ( double ) num / ( dmdiv > 0 ? dmdiv : 1 ) );
+    }
 
     m = 0;
     itmp = 0;
     for ( i = 0; i < npart; i += 2 )
     {
-        dm = HX_MAX ( dm0 * HX_MAX ( m - 13, 0 ), 0 );
+        dm = HX_MAX ( dm0 * HX_MAX ( m - ( int ) zt[ZT_SM_DMSTART], 0 ), 0 );
         a = mbExp ( d + dm );
 
         s1 = a * stab[i];
         t = esave[i];
-        esave[i] = 2.0 * s1;
+        esave[i] = pe_mul * s1;
         if ( block_type != 3 )
         {
             if ( s1 > t )
             {   // pre-echo
-                x = 0.1f * s1;
+                x = pe_floor * s1;
                 s1 = t;
                 if ( s1 < x )
                     s1 = x;
@@ -295,12 +314,12 @@ spd_smrLongEcho ( float e[64], float esave[64],
 
         s2 = a * stab[i + 1];
         t = esave[i + 1];
-        esave[i + 1] = 2.0f * s2;
+        esave[i + 1] = pe_mul * s2;
         if ( block_type != 3 )
         {
             if ( s2 > t )
             {
-                x = 0.1f * s2;
+                x = pe_floor * s2;
                 s2 = t;
                 if ( s2 < x )
                     s2 = x;

@@ -1,0 +1,190 @@
+From beda25df15b40f00c5b40308fc6bb292ae994fc3 Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 30 Oct 2026 17:13:08 +0000
+Subject: [PATCH 05/12] ZT1.1: short blocks keep A1's noise target (calibration
+ applies to long blocks only); recalibrated MNR_OFF; README
+
+---
+ README.md               | 76 ++++++++++++++++++++++++++---------------
+ hmp3/src/bitallo3.cpp   |  4 ++-
+ hmp3/src/test/tomp3.cpp |  4 +--
+ hmp3/src/ztune.c        |  2 +-
+ 4 files changed, 54 insertions(+), 32 deletions(-)
+
+diff --git a/README.md b/README.md
+index cbae0de..cc84ce0 100644
+--- a/README.md
++++ b/README.md
+@@ -57,7 +57,7 @@ about twice as long. See `hmp3/src/pub/a1pack.h`.
+ 
+   `HMP3_A1STATS=1 hmp3 input.wav output.mp3 -V65`
+ 
+-## Zimtohrli-tuned model (ZT1)
++## Zimtohrli-tuned model (ZT1.1)
+ 
+ Helix's psychoacoustic model and bit allocation run on constants that were set by
+ hand around 1999–2000. ZT1 gathers them, plus a few new offsets, in one
+@@ -67,7 +67,13 @@ entries against the Zimtohrli perceptual metric
+ `-V62` (MPEG-1 VBR, joint stereo, 44.1 kHz) on the 40 clips of the 2014 public
+ multiformat listening test. A1 re-coding stays on and stays lossless on top.
+ 
+-ZT1 is used for MPEG-1 VBR in joint stereo, the default mode. CBR, `-M0`,
++ZT1.1 is ZT1 with one fix: the bitrate calibration (`MNR_OFF`) no longer lowers
++the noise target of short blocks, so transients get exactly A1's bits. In ZT1
++they got 11% fewer, and a frame-level check found the transient in "Waiting"
++at 0:13.4 scoring 1.66 times worse than A1 for about 0.1 s; in ZT1.1 it scores
++0.76 times A1.
++
++ZT1.1 is used for MPEG-1 VBR in joint stereo, the default mode. CBR, `-M0`,
+ `-M2`, `-M3` and MPEG-2/2.5 rates keep the stock constants.
+ 
+ * `HMP3_ZT=0` gives the stock model: output byte-identical to the A1 encoder
+@@ -77,26 +83,40 @@ ZT1 is used for MPEG-1 VBR in joint stereo, the default mode. CBR, `-M0`,
+ 
+ ### Results at -V62 on the 40 clips (decoded with ffmpeg, Zimtohrli per channel)
+ 
+-| Clips | A1 kb/s | ZT1 kb/s | Zimtohrli distance, geometric mean | Clips better | A1 bitrate for ZT1's score |
++| Clips | A1 kb/s | ZT1.1 kb/s | Zimtohrli distance, geometric mean | Clips better | A1 bitrate for ZT1.1's score |
+ |---|---|---|---|---|---|
+-| all 40 | 138.5 | 138.5 | 6.51e-4 → 5.70e-4 (−12.5%) | 35 of 40 | 147.4 kb/s (ZT1 saves 6.0%) |
+-| 27 used in the fit | 137.6 | 137.2 | −10.8% | 23 of 27 | saves 5.5% |
+-| 13 held out of the fit | 140.9 | 141.9 | −15.8% | 12 of 13 | saves 7.1% |
+-
+-The ZT1 table was calibrated (`MNR_OFF`) so that -V62 keeps A1's average
+-bitrate on these clips. The same table also keeps the bitrate of -V40, -V50,
+--V74 and -V100 within 1% and lowers the Zimtohrli distance by 11–14% there,
+-but only -V62 was fitted. The worst clip is 4.7% worse (it got 4.7% fewer
+-bits); the best is 37.5% better. Encoding is about 10% slower than A1.
+-Block switching, M/S decisions and the 16 kHz bandwidth are unchanged.
++| all 40 | 138.5 | 138.5 | 6.51e-4 → 5.73e-4 (−12.0%) | 34 of 40 | 147.1 kb/s (ZT1.1 saves 5.8%) |
++| 27 used in the fit | 137.6 | 137.1 | −10.3% | 23 of 27 | saves 5.3% |
++| 13 held out of the fit | 140.9 | 141.9 | −15.5% | 11 of 13 | saves 6.9% |
++
++The table was calibrated (`MNR_OFF`) so that -V62 keeps A1's average bitrate
++on these clips. The same table keeps the bitrate of -V40, -V50, -V74 and -V100
++within 0.5% and lowers the Zimtohrli distance by 13.8%, 12.6%, 11.9% and 10.9%
++there, but only -V62 was fitted. The worst clips are "Only Time" (+6.7%, 4.0%
++fewer bits) and "9-Have-big-expensive-car" (+5.8%, 4.3% fewer bits); the best
++is 37% better. Encoding is about 10% slower than A1. Block switching, M/S
++decisions and the 16 kHz bandwidth are unchanged.
+ 
+ Where the bits moved (noise-to-signal ratio averaged over the clips): about
+-0.3–0.9 dB less noise and fewer spectral holes from 8 to 16 kHz, paid for by
+-0.7–1.2 dB more noise between 1.2 and 2.5 kHz and below 200 Hz.
++0.3–0.8 dB less noise and fewer spectral holes from 8 to 16 kHz, paid for by
++0.8–1.3 dB more noise between 1.2 and 2.5 kHz and below 200 Hz.
++
++### Frame by frame
++
++Zimtohrli's distance is the plain average, over every 11.75 ms step and every
++one of its 128 bands, of a local similarity measured over 94 ms; a short
++problem barely moves a clip's score. `tools/zimtohrli-eval/frames.py` splits
++each clip's distance into its steps (it reproduces pyohrli's distances to
++3e-5). Over 64,616 steps (1,481 half-second blocks): 75% of the blocks are
++better than A1; the hardest 1% of moments are 23% better; the hardest 0.1%,
++all in the most difficult passage of "girl", are 4% worse. leaving out 11
++near-silent blocks, 44 half-second blocks are more than 10% worse, 23 of them
++in "Only Time", and 3 more than 25% worse (Only Time 0:00 and 0:18.7, Severance
++0:01); none is more than 50% worse.
+ 
+ ### What changed
+ 
+-| Entry | Stock | ZT1 | In plain words |
++| Entry | Stock | ZT1.1 | In plain words |
+ |---|---|---|---|
+ | ATH_DB | 0 | −7.9 dB | Hearing threshold in the model is 7.9 dB lower: quiet detail is kept as if played louder |
+ | DROP_T, DROP_S | 300, 0.375 | 285, 0.24 | Bands close to their noise limit keep a higher minimum signal-to-noise target: fewer bands drop out |
+@@ -109,11 +129,11 @@ Where the bits moved (noise-to-signal ratio averaged over the clips): about
+ | Q0 | 0.0946 | 0.133 | Very small values are rounded to zero a little more often; the bits go elsewhere |
+ | TON_K | 0 | 0.046 | Bands with a peaky spectrum get a slightly lower noise target |
+ | PE_FLOOR | 0.1 | 0.096 | Pre-echo control in long blocks, marginally stricter |
+-| MNR_OFF | 0 | −233 mb | Calibration: -V62 keeps A1's bitrate |
++| MNR_OFF | 0 | −245 mb | Calibration: -V62 keeps A1's bitrate (long blocks only) |
+ 
+ Kept at stock on purpose, although Zimtohrli would have liked to move them: the
+ pre-echo growth limit (PE_MUL, never weaker than stock), the short block
+-threshold and the short-block noise margin (Zimtohrli rewards fewer and cheaper
++threshold and the short-block noise target (Zimtohrli rewards fewer and cheaper
+ short blocks, which risks pre-echo), and the 16 kHz bandwidth at -V62 (Zimtohrli
+ rewards content above 16 kHz strongly: the original lowpassed at 16 kHz already
+ scores about 28% of A1's distance on a typical clip, but whether that is audible
+@@ -123,16 +143,16 @@ is for a listening test to decide).
+ 
+ Each candidate table was first re-calibrated to A1's total bitrate on the 27
+ fitting clips, then scored as the mean log ratio of its Zimtohrli distance to
+-A1's per clip, plus a penalty for every clip that got worse and a small pull
+-toward the stock values. A CMA-ES search ran 19 generations of 14 candidates
+-over 28 entries; the final table is the mean of the 8 best candidates,
+-rounded, then calibrated on all 40 clips. The 13 held-out clips were never used
+-in the search. Scripts: `tools/zimtohrli-eval`.
++A1's per clip (a geometric mean over clips), plus a penalty for every clip that
++got worse and a small pull toward the stock values. A CMA-ES search ran 19
++generations of 14 candidates over 28 entries; the final table is the mean of the
++8 best candidates, rounded, then calibrated on all 40 clips. The 13 held-out
++clips were never used in the search. Scripts: `tools/zimtohrli-eval`.
+ 
+ ### Caveats
+ 
+-Zimtohrli is one metric with one listener model; ZT1 has not been listened to.
+-At this bitrate its MOS mapping saturates (4.83 → 4.85), so distances are
+-compared on a log scale. The biggest changes per clip (speech, Shinsho pool,
+-Jupiter, Girl In The Fire) and the clips that got fewer bits (Have big
+-expensive car, Only Time, With Love, Asleep) are the first ones to ABX.
++Zimtohrli is one metric with one listener model; ZT1.1 has not been listened
++to. At this bitrate its MOS mapping saturates (4.83 → 4.85), so distances are
++compared on a log scale. First ABX targets: "Only Time" 0:00 and 0:18,
++"girl" 0:10–0:12, "Severance" 0:01, and the clips with the biggest gains
++(speech, "Shinsho pool", "Jupiter", "Girl In The Fire").
+diff --git a/hmp3/src/bitallo3.cpp b/hmp3/src/bitallo3.cpp
+index 11518c0..ddd9313 100644
+--- a/hmp3/src/bitallo3.cpp
++++ b/hmp3/src/bitallo3.cpp
+@@ -605,7 +605,9 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
+         }
+         else
+         {
+-            MNR0 = initialMNR + ( int ) zt[ZT_SHORT_MNR];      // stock 400
++            // short blocks keep the uncalibrated MNR: the VBR calibration
++            // (MNR_OFF) is for the long-block tuning only
++            MNR0 = initialMNR - ( int ) zt[ZT_MNR_OFF] + ( int ) zt[ZT_SHORT_MNR];  // stock +400
+         }
+         FeedbackBits =
+             BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
+diff --git a/hmp3/src/test/tomp3.cpp b/hmp3/src/test/tomp3.cpp
+index 6d7f13a..26906b4 100644
+--- a/hmp3/src/test/tomp3.cpp
++++ b/hmp3/src/test/tomp3.cpp
+@@ -35,7 +35,7 @@
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+-const char versionstring[24] = "5.2.4+A1+ZT1 2026-10-30";
++const char versionstring[24] = "5.2.4+A1+ZT1.1 20261030";
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -1164,7 +1164,7 @@ out_usage (  )
+ 	"\nEnvironment (MPEG-1 VBR): lossless re-coding of every frame (A1) is on."
+ 	"\n          HMP3_A1=0 stock packing, HMP3_A1=1 keep each global_gain"
+ 	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary"
+-	"\nEnvironment (MPEG-1 VBR joint stereo): Zimtohrli-tuned model (ZT1) is on."
++	"\nEnvironment (MPEG-1 VBR joint stereo): Zimtohrli-tuned model (ZT1.1) is on."
+ 	"\n          HMP3_ZT=0 stock Helix model and allocation (output identical to A1),"
+ 	"\n          HMP3_ZT_PRINT=1 print the tuning table, HMP3_ZT_SET=NAME=v,... test values\n" );
+ 
+diff --git a/hmp3/src/ztune.c b/hmp3/src/ztune.c
+index e12aca8..06a8e79 100644
+--- a/hmp3/src/ztune.c
++++ b/hmp3/src/ztune.c
+@@ -62,7 +62,7 @@ typedef struct
+ } ZT_SETV;
+ 
+ static const ZT_SETV zt_tuned[] = {
+-    { ZT_MNR_OFF, -233.0 },   /* calibration: -V62 keeps A1's bitrate on the 40 clips, stock 0.0 */
++    { ZT_MNR_OFF, -245.0 },   /* calibration: -V62 keeps A1's bitrate on the 40 clips, stock 0.0 */
+     { ZT_NT_K0, -25.0 },   /* noise target offset, mb (+ = more noise): sfb 0, ~80 Hz, stock 0 */
+     { ZT_NT_K1, -87.0 },   /* ... sfb 3, ~0.5 kHz, stock 0 */
+     { ZT_NT_K2, -17.0 },   /* ... sfb 6, ~1.0 kHz, stock 0 */
+-- 
+2.43.0
+

@@ -32,6 +32,10 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-11-06  per-band error map in -E1Z
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */  
 
@@ -930,6 +934,71 @@ L3_pack_sf_short_MPEG2 ( SCALEFACT * sf, int is_chan, int nsf_stereo_short )
     }
 
     return scalefac_compress;
+}
+
+/*====================================================================*/
+/* E1 per-band error map: the Huffman bits of one long-block granule, split
+   by scalefactor band (bounds[b] .. bounds[b + 1] - 1 are the lines of band
+   b), using the regions and tables the allocator chose. Each pair goes to
+   the band of its first line (band edges are even); a count1 quad goes to
+   the band of its first line. Counts code, sign and linbits bits, like
+   L3_pack_huff, without writing anything. */
+void
+L3_huff_band_bits ( const GR * gr_data, const int ix[576],
+                    const int bounds[23], int band_bits[22] )
+{
+    static const int width[6] = { 1, 2, 4, 8, 16, 16 };
+    int i, j, n, line = 0, b = 0;
+
+    for ( i = 0; i < 22; i++ )
+        band_bits[i] = 0;
+    for ( i = 0; i < 3; i++ )
+    {
+        const int k = gr_data->table_select[i];
+        const int icase = huff_case_table[k].icase;
+        const int linbits = huff_case_table[k].linbits;
+        const BYTE_HUFF_STRUCT *t = ( const BYTE_HUFF_STRUCT * ) huff_case_table[k].table;
+        const int w = width[icase];
+        n = gr_data->aux_nreg[i];
+        for ( j = 0; j < n; j++, line += 2 )
+        {
+            int x, y, bits;
+            if ( line >= 576 )
+                return;
+            while ( b < 21 && line >= bounds[b + 1] )
+                b++;
+            if ( icase == 0 )
+                continue;
+            x = ix[line];
+            y = ix[line + 1];
+            if ( icase == 5 )
+            {
+                const int xc = x > 15 ? 15 : x, yc = y > 15 ? 15 : y;
+                bits = t[xc * w + yc].len;
+                if ( x >= 15 )
+                    bits += linbits;
+                if ( y >= 15 )
+                    bits += linbits;
+            }
+            else
+                bits = t[x * w + y].len;
+            bits += ( x != 0 ) + ( y != 0 );
+            band_bits[b] += bits;
+        }
+    }
+    n = gr_data->aux_nquads;
+    for ( j = 0; j < n; j++, line += 4 )
+    {
+        int x, bits;
+        if ( line + 3 >= 576 )
+            return;
+        while ( b < 21 && line >= bounds[b + 1] )
+            b++;
+        x = ( ix[line] << 3 ) + ( ix[line + 1] << 2 ) + ( ix[line + 2] << 1 ) + ix[line + 3];
+        bits = ( gr_data->count1table_select == 1 ) ? 4 : huff_quada[x].len;
+        bits += ( ( x >> 3 ) & 1 ) + ( ( x >> 2 ) & 1 ) + ( ( x >> 1 ) & 1 ) + ( x & 1 );
+        band_bits[b] += bits;
+    }
 }
 
 /*====================================================================*/

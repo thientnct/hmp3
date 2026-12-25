@@ -32,12 +32,22 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
+ *     2026-10-30  model and allocation constants gathered in one tuning
+ *                 table
+ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
+ *                 -E1Z)
+ *     2026-11-06  per-band error map in -E1Z
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */
 
 #include "mp3enc.h"
 #include "mp3low.h"     // interface to low level routines
 #include "filter2.h"
+#include "ztune.h"     // tuning tables (stock or Zimtohrli-tuned)
 
 //#define DOSHOWCONTROL
 
@@ -203,6 +213,12 @@ CMp3Enc::CMp3Enc (  ):
     a1_scratch = NULL;
     memset ( &a1st, 0, sizeof ( a1st ) );
 
+    e1 = NULL;
+    e1_ba_save = NULL;
+    e1_att[0] = e1_att[1] = 0;
+    e1_att_next[0] = e1_att_next[1] = 0;
+    e1_att_pending = 0;
+
 }
 
 /*--------------------------------------------------------------------*/
@@ -228,6 +244,14 @@ CMp3Enc::~CMp3Enc (  )
     if ( a1ctx != NULL )
     {
         a1_destroy ( a1ctx );
+    }
+    if ( e1 != NULL )
+    {
+        e1_free ( e1 );
+    }
+    if ( e1_ba_save != NULL )
+    {
+        delete e1_ba_save;
     }
 }
 
@@ -400,6 +424,10 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 
 /*------- setup encoder parameters -----*/
     totbitrate = setup_header ( &ec, &h );
+
+/*-- tuning table: Zimtohrli-tuned for MPEG-1 VBR joint stereo, else stock --*/
+    zt_setup ( ( h.id == 1 ) && ec.vbr_flag && ( h.mode == 1 ) );
+    short_block_threshold = ec.short_block_threshold + ( int ) zt[ZT_SBT_OFF];
 
     if ( h.option != 1 )
         return 0;       // fail init if not Layer III
@@ -679,6 +707,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
             initialMNR = 210;
         if ( initialMNR > 1500 )
             initialMNR = 1500;
+        initialMNR += ( int ) zt[ZT_MNR_OFF];   // tuned VBR scale calibration
     }
     else
     {
@@ -795,7 +824,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 
     bac.test1 = ec.test1;
     if ( bac.test1 < 0 )
-        bac.test1 = 6;  // default 6 re. Neal
+        bac.test1 = ( int ) zt[ZT_TEST1];       // stock default 6 re. Neal
     bac.test2 = ec.test2;
     bac.test3 = ec.test3;
 
@@ -853,6 +882,26 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
     ave_tot_bytes_out = 0;
 
     a1_reset (  );      // A1 re-coding: on for MPEG-1 VBR unless HMP3_A1=0
+
+// E1: MPEG-1 VBR with the bitallo3 joint/stereo or mono path, HMP3_E1=1
+    if ( e1 != NULL )
+    {
+        e1_free ( e1 );
+        e1 = NULL;
+    }
+    if ( ( h.id == 1 ) && ec.vbr_flag
+         && ( ( iencode_function == iencode_jointB )
+              || ( iencode_function == iencode_singleB ) ) )
+    {
+        e1 = e1_create ( nchan, samprate, sr_index, nsb_limitMS[0],
+                         ec.filter_select, fc2.alpha, short_block_threshold,
+                         zt_mode );
+        if ( ( e1 != NULL ) && ( e1_ba_save == NULL ) )
+            e1_ba_save = new CBitAllo3;
+    }
+    e1_att[0] = e1_att[1] = 0;
+    e1_att_next[0] = e1_att_next[1] = 0;
+    e1_att_pending = 0;
 
 /* save as encoded control data for info return */
     ec_global = ec;
@@ -1294,7 +1343,7 @@ CMp3Enc::encode_jointA (  )
     {   // decide ms or stereo encoding 
         m1 = BitAllo->ms_correlation2 ( xr[0], 0 );
         m2 = BitAllo->ms_correlation2 ( xr[1], 0 );
-        if ( ( m1 + m2 ) >= 0 )
+        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
             ms_allocate = 1;
     }
 
@@ -1430,6 +1479,11 @@ CMp3Enc::blocktype_selectB_igr_dual ( int igr )
                                 side_info.gr[igr_prev][0].short_flag_next );
     short_flag = 0;
 
+    // E1 transient guard: this call measures the granule after igr
+    e1_att[igr] = e1_att_pending;
+    e1_att_pending = HX_MAX ( v1, v2 );
+    e1_att_next[igr] = e1_att_pending;
+
 
     if( v1 > short_block_threshold )
     {
@@ -1506,6 +1560,88 @@ CMp3Enc::blocktype_selectB_igr_dual_MPEG2 ( int igr )
 /*====================================================================*/
 
 /*====================================================================*/
+// E1: quantize the granule once per candidate noise target offset, let E1
+// score each try with Zimtohrli, then redo the chosen one (the allocator is
+// restored to its state before the tries, so the stream stays consistent).
+void
+CMp3Enc::e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
+                    int bit_pool, int ms )
+{
+    CBitAllo3 *ba = ( CBitAllo3 * ) BitAllo;
+    int offs[16];
+    int hfband = 0;
+    int nc, k, best;
+
+    memcpy ( e1_xsave, xr[igr], sizeof ( e1_xsave ) );
+    e1_granule_begin ( e1, e1_xsave, side_info.gr[igr], e1_att[igr],
+                       e1_att_next[igr] );
+    nc = e1_candidates ( e1, offs, 16, &hfband );
+    if ( nc > 1 )
+    {
+        int mixoff[22];
+        int kmix, last;
+
+        *e1_ba_save = *ba;
+        for ( k = 0; k < nc; k++ )
+        {
+            if ( k > 0 )
+            {
+                *ba = *e1_ba_save;
+                memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
+            }
+            ba->e1_set_offset ( offs[k], hfband );
+            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
+                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
+                          signx, ms );
+            e1_score ( e1, k, ix, signx, side_info.gr[igr], sf[igr], ms );
+        }
+        last = nc - 1;
+        // per-band error map (-E1ZB): one more try mixing each band's best
+        kmix = e1_mix ( e1, mixoff );
+        if ( kmix >= 0 )
+        {
+            *ba = *e1_ba_save;
+            memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
+            ba->e1_set_offsets ( mixoff );
+            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
+                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
+                          signx, ms );
+            e1_score ( e1, kmix, ix, signx, side_info.gr[igr], sf[igr], ms );
+            last = kmix;
+        }
+        best = e1_choice ( e1 );
+        if ( best != last )
+        {
+            *ba = *e1_ba_save;
+            memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
+            if ( best == kmix )
+                ba->e1_set_offsets ( mixoff );
+            else
+                ba->e1_set_offset ( offs[best], hfband );
+            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
+                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
+                          signx, ms );
+        }
+    }
+    else
+    {
+        ba->e1_set_offset ( offs[0], hfband );
+        ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
+                      bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
+                      signx, ms );
+    }
+    ba->e1_set_offset ( 0, 0 );
+    e1_granule_commit ( e1, ix, signx, side_info.gr[igr], sf[igr], ms );
+}
+
+void
+CMp3Enc::e1_print ( FILE * f )
+{
+    if ( e1 != NULL )
+        e1_print_stats ( e1, f );
+}
+
+/*====================================================================*/
 int
 CMp3Enc::encode_jointB (  )
 {
@@ -1559,7 +1695,7 @@ CMp3Enc::encode_jointB (  )
                                         side_info.gr[0][0].block_type );
         m2 = BitAllo->ms_correlation2 ( xr[1],
                                         side_info.gr[1][0].block_type );
-        if ( ( m1 + m2 ) >= 0 )
+        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
             ms_allocate = 1;
     }
 
@@ -1567,10 +1703,14 @@ CMp3Enc::encode_jointB (  )
     {
         acoustic_model ( igr, side_info.gr[igr][0].block_type,
                          side_info.gr[igr][0].block_type_prev );
-        BitAllo->BitAllo ( xr[igr], sig_mask, 0, 2,     // nchan=2
-                           ba_min, TargetBits, ba_max, bit_pool,
-                           &sf[igr][0], &side_info.gr[igr][0], ix, signx,
-                           ms_allocate );
+        if ( e1 != NULL )
+            e1_alloc ( igr, 2, ba_min, TargetBits, ba_max, bit_pool,
+                       ms_allocate );
+        else
+            BitAllo->BitAllo ( xr[igr], sig_mask, 0, 2, // nchan=2
+                               ba_min, TargetBits, ba_max, bit_pool,
+                               &sf[igr][0], &side_info.gr[igr][0], ix, signx,
+                               ms_allocate );
         for ( ch = 0; ch < nchan; ch++ )
         {
             bits = 0;
@@ -1729,9 +1869,13 @@ CMp3Enc::encode_singleB (  )
     {
         acoustic_model ( igr, side_info.gr[igr][0].block_type,
                          side_info.gr[igr][0].block_type_prev );
-        BitAllo->BitAllo ( xr[igr], sig_mask, 0, 1,     // nchan=1
-                           ba_min, AveTargetBits, ba_max, bit_pool,
-                           &sf[igr][0], &side_info.gr[igr][0], ix, signx, 0 );
+        if ( e1 != NULL )
+            e1_alloc ( igr, 1, ba_min, AveTargetBits, ba_max, bit_pool, 0 );
+        else
+            BitAllo->BitAllo ( xr[igr], sig_mask, 0, 1, // nchan=1
+                               ba_min, AveTargetBits, ba_max, bit_pool,
+                               &sf[igr][0], &side_info.gr[igr][0], ix, signx,
+                               0 );
 
         bits = 0;
         side_info.gr[igr][0].scalefac_compress = 0;	// Added 2005-12-20 as bugfix
@@ -2053,6 +2197,19 @@ IN_OUT
 CMp3Enc::L3_audio_encode ( float *pcm, unsigned char *bs_out )
 {
 
+    if ( e1 != NULL )
+    {   // E1 lookahead: the frame encoded now is e1_fifo_frames() old
+        const float *p = e1_input ( e1, pcm );
+        if ( p == NULL )
+        {
+            IN_OUT x;
+            x.in_bytes = bytes_in;
+            x.out_bytes = 0;
+            return x;
+        }
+        pcm = ( float * ) p;
+    }
+
     switch ( iL3_audio_encode_function )
     {
     default:
@@ -2074,6 +2231,20 @@ CMp3Enc::L3_audio_encode_Packet ( float *pcm,
                                   unsigned char *bs_out,
                                   unsigned char *packet, int nbytes_out[2] )
 {
+
+    if ( e1 != NULL )
+    {   // E1 lookahead: the frame encoded now is e1_fifo_frames() old
+        const float *p = e1_input ( e1, pcm );
+        if ( p == NULL )
+        {
+            IN_OUT x;
+            x.in_bytes = bytes_in;
+            x.out_bytes = 0;
+            nbytes_out[0] = nbytes_out[1] = 0;
+            return x;
+        }
+        pcm = ( float * ) p;
+    }
 
     switch ( iL3_audio_encode_function )
     {

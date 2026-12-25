@@ -1,0 +1,129 @@
+From f5fd1f40a342a0f6baab22144bd3af45397ccbc4 Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Sat, 31 Oct 2026 04:12:47 +0000
+Subject: [PATCH 08/12] README: E1 section with -V61 results, safeguards and
+ caveats
+
+---
+ README.md | 108 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 108 insertions(+)
+
+diff --git a/README.md b/README.md
+index cc84ce0..254072d 100644
+--- a/README.md
++++ b/README.md
+@@ -156,3 +156,111 @@ to. At this bitrate its MOS mapping saturates (4.83 → 4.85), so distances are
+ compared on a log scale. First ABX targets: "Only Time" 0:00 and 0:18,
+ "girl" 0:10–0:12, "Severance" 0:01, and the clips with the biggest gains
+ (speech, "Shinsho pool", "Jupiter", "Girl In The Fire").
++
++## Zimtohrli-scored allocation search (E1)
++
++ZT1.1 re-fitted the model's constants once, offline. E1 keeps the model and
++lets Zimtohrli judge every granule while encoding. For each long granule the
++encoder quantizes the spectrum 8 times, with the noise target shifted by −4,
++−3, −2, −1, 0, +1, +2 and +3 dB. Each try is decoded by a small MP3 decoder
++inside the encoder and scored against the input by a C port of Zimtohrli
++(fixes-v1). The score covers every spectrogram cell the try can change,
++about 0.4 s around the granule. The encoder keeps the try with the lowest
++
++    J = Zimtohrli loss of the try / running Zimtohrli distance of the file + mu x bits
++
++`mu` is calibrated so that `-V61` keeps A1's `-V61` bitrate on the 40 clips:
++0.44 on the stock Helix model, 0.40 on ZT1.1. The granules after the current
++one are not coded yet, so their error is taken as zero. That makes E1 a
++greedy, single-pass search ("naive E1").
++
++* `-E1` runs E1 on the stock Helix model: A1 + E1.
++* `-E1Z` runs E1 on the ZT1.1 model.
++* `HMP3_E1=1` does the same as a switch, with the model chosen by `HMP3_ZT`.
++  `HMP3_E1STATS=1` prints a summary. The other settings are listed in `-h`.
++* MPEG-1 VBR only (32, 44.1 and 48 kHz; stereo, joint stereo and mono). The
++  stream is standard MP3; nothing changes on the decoder side.
++* Speed: about 0.65 s of CPU per second of audio on one core with AVX2, and
++  0.9 s with SSE2 only. That is roughly 100 times slower than A1. Both code
++  paths give identical files.
++* The encoder holds 10 frames of lookahead internally. Files are not
++  affected; gapless information and timing are unchanged.
++
++Checks behind it:
++
++* E1's decoder matches ffmpeg's decode of the same file to −123 dB.
++* The Zimtohrli port is within 0.03% of pyohrli on a full clip.
++* With only the stock try allowed, E1 writes exactly A1's audio frames.
++
++### Safeguards
++
++Zimtohrli is one metric, and it has blind spots a search could exploit. E1
++does not touch the following:
++
++| Risk | Safeguard |
++|---|---|
++| Weaker pre-echo control | Block switching (attack detector, short-block threshold) and the model's pre-echo limit run before E1, and E1 never changes them |
++| Fewer bits for transients | Short-block granules are not searched and keep the model's allocation. Start and stop granules, the long granule after a stop, and long granules next to an attack above half the short-block threshold can only get offsets ≤ 0, that is as many bits or more |
++| Bits spent above 16 kHz | Offsets apply only to scalefactor bands that start below 16 kHz. The bands above keep the model's noise target, and the bandwidth is unchanged |
++| Spectral holes | A try with fewer bits than the stock try is refused if it empties any band below 16 kHz that the stock try codes |
++| Many small gains bought with a few bad moments | A try with fewer bits than the stock try is refused if its local Zimtohrli loss is above 1.25 times the stock try's. The noise target never rises more than 3 dB in a granule |
++| Stereo image | The M/S decision is made before E1 and kept. Both channels get the same offset |
++
++Checked on the 40 clips at -V61, against A1:
++
++* Short-block granules got exactly A1's bits.
++* Start, stop and after-stop granules got 4–6% more bits, and their local
++  Zimtohrli distance fell by 12–14%.
++* Noise above 16 kHz is unchanged.
++* Below 16 kHz the average noise-to-signal ratio of no band moved by more
++  than 0.24 dB: slightly more noise below 2.5 kHz, slightly less from 5 to
++  12.5 kHz.
++* Spectral holes rose a little from 2.5 to 10 kHz, for example from 1.83% to
++  2.07% of cells at 6.3–8 kHz. A hole here is a time–frequency cell decoded
++  more than 10 dB below the original.
++
++### Results at -V61 on the 40 clips (decoded with ffmpeg, Zimtohrli per channel, full DTW)
++
++| Encoder | kb/s | Zimtohrli distance, geometric mean | Clips better than A1 | Worst / best clip | A1 bitrate for the same distance | Bitrate saved at equal Zimtohrli |
++|---|---|---|---|---|---|---|
++| A1 | 137.5 | 6.60e-4 | | | | |
++| ZT1.1 | 137.5 | 5.81e-4 (−11.9%) | 35 of 40 | +7.7% / −37.9% | 146.1 kb/s | 5.9% |
++| E1 (`-E1`, A1 + E1) | 137.4 | 5.32e-4 (−19.4%) | 37 of 40 | +6.2% / −44.0% | 152.3 kb/s | 9.8% |
++| E1 on ZT1.1 (`-E1Z`) | 137.5 | 4.81e-4 (−27.1%) | 37 of 40 | +9.5% / −60.8% | 159.6 kb/s | 13.9% |
++
++The A1 bitrate for the same distance is read off A1's own curve (−V56 …
++−V92, interpolated on a log–log scale). E1 was not fitted on these clips; only
++`mu` was calibrated, as one number for all 40. On the 13 clips that were held
++out of the ZT1 fit, E1 saves 10.5% and E1 on ZT1.1 saves 15.9%.
++
++E1 also moves bits between files, as any quality-targeted VBR does. Speech and
++sparse clips get up to 10% more bits than with A1, for 28–44% lower distance.
++Dense clips get up to 8% fewer. The three clips that end up worse than A1 are
++three of those: "9-Have-big-expensive-car" (+6.2%, 6.7% fewer bits), "Can't
++Wait Until Tonight" (+4.3%, 8.2% fewer) and "Robots" (+1.2%, 6.5% fewer).
++
++### Frame by frame (1,466 half-second blocks, 15 near-silent ones left out)
++
++| | Median block vs A1 | Blocks >10% worse | >25% worse | >50% worse | Hardest 1% of A1's blocks | Worst 0.1% of steps | Worst step |
++|---|---|---|---|---|---|---|---|
++| A1 | | | | | | 4.27e-3 | 5.89e-3 |
++| ZT1.1 | 0.94 | 36 | 6 | 0 | 22% better | 4.20e-3 | 6.14e-3 |
++| E1 | 0.86 | 28 | 3 | 0 | 39% better | 2.87e-3 | 4.25e-3 |
++| E1 on ZT1.1 | 0.81 | 46 | 1 | 0 | 52% better | 2.67e-3 | 4.10e-3 |
++
++E1 mostly improves the worst moments: its worst 0.1% of 11.75 ms steps score
++33% better than A1's. Its three blocks more than 25% worse are in "Can't Wait
++Until Tonight" (0:08.6 and 0:28.3, 1.28 and 1.26 times A1's distance) and
++"Waiting" (0:02.5, 1.25 times).
++
++### Caveats
++
++* Zimtohrli is the only judge, and E1 has not been listened to. ABX targets:
++  the three blocks above, "9-Have-big-expensive-car" 0:00–0:03, and the
++  speech clips, which gain the most.
++* `mu` is calibrated for -V61 only. At other -V settings the search is the
++  same, but the bitrate will not match A1's.
++* Greedy and single-pass: each granule is chosen as if the following ones had
++  no error. A second pass or a lookahead over the next granules (E2) should do
++  better, at a further cost in speed.
++* MPEG-1 VBR only; CBR, MPEG-2/2.5 and dual channel are unchanged.
+-- 
+2.43.0
+

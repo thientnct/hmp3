@@ -32,6 +32,12 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
+ *                 -E1Z)
+ *     2026-11-06  per-band error map in -E1Z
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */
 
@@ -86,6 +92,20 @@ class CBitAllo3:public CBitAllo
     int ms_correlation202 ( float x[2][576], int block_type = 0 );
 
     void ba_out_stats (  );     // test routine
+
+    // E1: noise target offset in mb (+ = more noise) for bands 0..nb-1,
+    // bands from nb up keep the model's target; 0 = stock allocation
+    void e1_set_offset ( int d, int nb )
+    {
+        for ( int i = 0; i < 22; i++ )
+            e1_dNT[i] = ( i < nb ) ? d : 0;
+    }
+    // E1 per-band error map: a separate offset per band
+    void e1_set_offsets ( const int d[22] )
+    {
+        for ( int i = 0; i < 22; i++ )
+            e1_dNT[i] = d[i];
+    }
 
 //-data------------------------------------------------
   private:
@@ -193,6 +213,7 @@ class CBitAllo3:public CBitAllo
     int ms_correlation_memory;
 
     int int_dummy;
+    int e1_dNT[22];     // E1 noise target offset per band (long blocks)
 
 //-functions------------------------------------------------
   private:

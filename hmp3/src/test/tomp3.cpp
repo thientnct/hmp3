@@ -32,10 +32,21 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-04  lossless re-coding of MPEG-1 VBR frames (A1)
+ *     2026-10-30  quantizer zero-threshold and in-band flatness tuning
+ *                 entries; short blocks keep the stock noise target;
+ *                 recalibration (ZT1.1)
+ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
+ *                 -E1Z)
+ *     2026-11-06  per-band error map in -E1Z
+ *     2026-11-25  source-availability notice and Object Code Notice in the
+ *                 startup banner; license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */
 
-const char versionstring[24] = "5.2.4, 2024-05-31";
+const char versionstring[32] = "5.2.4+A1+ZT1.1+E1+PBM 20261106";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -60,6 +71,7 @@ const char versionstring[24] = "5.2.4, 2024-05-31";
 #include "pcmhpm.h"     // parse wave file header
 
 #include "mp3enc.h"     //  Mp3Enc Class
+#include "ztune.h"      // zt_force (-E1 uses the stock model, -E1Z ZT1.1)
 
 #if defined(_WIN32) && defined(_M_IX86) && !defined(WINCE)
 /* timing test Pentium only */
@@ -335,6 +347,9 @@ main ( int argc, char *argv_real[] )
 
 	fprintf (stderr, "\n hmp3 MPEG Layer III audio encoder %s"
 		"\n Utilizing the Helix MP3 encoder, Copyright 1995-2005 RealNetworks, Inc."
+		"\n Helix DNA Client technology included. Copyright (c) RealNetworks, Inc., 1995-2002. All rights reserved."
+		"\n Ultra MP3 Encoder (proof of concept). Source code under the RealNetworks Public Source License:"
+		"\n https://github.com/IgorCv2/hmp3/releases"
 		"\n\n With contributions from HydrogenAudio members."
 		"\n"
 		"\n Usage:  hmp3 <input> <output> [options]"
@@ -348,6 +363,7 @@ main ( int argc, char *argv_real[] )
 		"\n           -C -X -O"
 		"\n           -D -IL -Qquick -Ffreq_limit -Ucpu_select -TXtest1"
 		"\n           -SBTshort_block_threshold -EC"
+		"\n           -E1 / -E1Z  Zimtohrli-scored allocation search (slow)"
 		"\n           -h (detailed help)\n\n", versionstring );
 	filename = default_file;
 	fileout = default_outfile;
@@ -413,6 +429,12 @@ main ( int argc, char *argv_real[] )
 			case 'E':
 				if ( ( argv[i][2] == 'c' ) || ( argv[i][2] == 'C' ) )
 					ec_display_flag = 1;
+				if ( argv[i][2] == '1' )
+				{	// E1 search: -E1 on the stock (A1) model, -E1Z on ZT1.1
+					// (with the per-band error map try)
+					e1_cli ( 1 );
+					zt_force ( ( ( argv[i][3] == 'z' ) || ( argv[i][3] == 'Z' ) ) ? 1 : 0 );
+				}
 				break;
 
 			case 'h':
@@ -1039,6 +1061,8 @@ ff_encode ( const fn_char *filename, const fn_char *fileout, E_CONTROL *ec0 )
 	print_progress ( &Encode, in_bytes, out_bytes, ( !stop_encoder ? 100 : (int)(in_bytes*100. / indatasize) ) );
 
 	Encode.a1_print_stats ( stderr );	// only with HMP3_A1STATS=1
+	if ( getenv ( "HMP3_E1STATS" ) && atoi ( getenv ( "HMP3_E1STATS" ) ) )
+		Encode.e1_print ( stderr );
 
 	fprintf (stderr, "\n-------------------------------------------------------------------------------");
 	/* fprintf (stderr, "\n Compress Ratio %3.6f%%", out_bytes*100./indatasize ); */
@@ -1160,10 +1184,27 @@ out_usage (  )
 	"\n          short_block_threshold, default = 700"
 	"\n          Lower values mean increased sensitivity to transients."
 	"\nEC        Display Encoder Setting"
+	"\nE1        E1 search (MPEG-1 VBR): every long granule is quantized with 8 noise"
+	"\n          target offsets (-4..+3 dB), each try is decoded inside the encoder"
+	"\n          and scored with Zimtohrli, and the best quality-per-bit try is kept."
+	"\n          -E1 runs it on the stock Helix (A1) model, -E1Z on the ZT1.1 model,"
+	"\n          where a 9th try mixes, band by band, the offsets that did best in"
+	"\n          each band (per-band error map). Bit weight calibrated so -V61 keeps"
+	"\n          A1's -V61 bitrate. Per second of audio, one core with AVX2: -E1"
+	"\n          about 0.65 s, -E1Z about 0.75 s (about 40%% more without AVX2)."
 	"\n"
 	"\nEnvironment (MPEG-1 VBR): lossless re-coding of every frame (A1) is on."
 	"\n          HMP3_A1=0 stock packing, HMP3_A1=1 keep each global_gain"
-	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary\n" );
+	"\n          (identical PCM in minimp3 too), HMP3_A1STATS=1 print a summary"
+	"\nEnvironment (MPEG-1 VBR joint stereo): Zimtohrli-tuned model (ZT1.1) is on."
+	"\n          HMP3_ZT=0 stock Helix model and allocation (output identical to A1),"
+	"\n          HMP3_ZT_PRINT=1 print the tuning table, HMP3_ZT_SET=NAME=v,... test values"
+	"\nEnvironment for E1: HMP3_E1=1 same as -E1 (model from HMP3_ZT), HMP3_E1STATS=1"
+	"\n          summary, HMP3_E1_MU=x bit weight, HMP3_E1_CAND=-400,...,300 offsets in"
+	"\n          1/100 dB, HMP3_E1_GUARD=1.25 local loss limit for tries with fewer bits,"
+	"\n          HMP3_E1_ATT=0.5 attack level (x short block threshold) for transient"
+	"\n          protection, HMP3_E1_BANDS=0 -E1Z without the per-band map (the"
+	"\n          previous -E1Z), HMP3_E1_NOAVX2=1 force the SSE2 path\n" );
 
 	return 0;
 }

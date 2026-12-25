@@ -1,0 +1,114 @@
+From b2364e5db8bf91cbea0bf95f44a5922b0f0356cc Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 6 Nov 2026 07:25:53 +0000
+Subject: [PATCH 11/12] README: per-band error map in -E1Z, -V61 results and
+ checks
+
+---
+ README.md | 56 ++++++++++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/README.md b/README.md
+index 254072d..91b9441 100644
+--- a/README.md
++++ b/README.md
+@@ -170,19 +170,21 @@ about 0.4 s around the granule. The encoder keeps the try with the lowest
+     J = Zimtohrli loss of the try / running Zimtohrli distance of the file + mu x bits
+ 
+ `mu` is calibrated so that `-V61` keeps A1's `-V61` bitrate on the 40 clips:
+-0.44 on the stock Helix model, 0.40 on ZT1.1. The granules after the current
++0.44 for `-E1`, 0.39 for `-E1Z`. The granules after the current
+ one are not coded yet, so their error is taken as zero. That makes E1 a
+ greedy, single-pass search ("naive E1").
+ 
+ * `-E1` runs E1 on the stock Helix model: A1 + E1.
+-* `-E1Z` runs E1 on the ZT1.1 model.
++* `-E1Z` runs E1 on the ZT1.1 model, with the per-band error map (below).
++  `HMP3_E1_BANDS=0` gives `-E1Z` without the map, byte-identical to the
++  previous `-E1Z`.
+ * `HMP3_E1=1` does the same as a switch, with the model chosen by `HMP3_ZT`.
+   `HMP3_E1STATS=1` prints a summary. The other settings are listed in `-h`.
+ * MPEG-1 VBR only (32, 44.1 and 48 kHz; stereo, joint stereo and mono). The
+   stream is standard MP3; nothing changes on the decoder side.
+-* Speed: about 0.65 s of CPU per second of audio on one core with AVX2, and
+-  0.9 s with SSE2 only. That is roughly 100 times slower than A1. Both code
+-  paths give identical files.
++* Speed, per second of audio on one core with AVX2: `-E1` about 0.65 s and
++  `-E1Z` about 0.76 s, against 0.007 s for A1. Without AVX2 about 40% more.
++  Both code paths give identical files.
+ * The encoder holds 10 frames of lookahead internally. Files are not
+   affected; gapless information and timing are unchanged.
+ 
+@@ -226,12 +228,14 @@ Checked on the 40 clips at -V61, against A1:
+ | A1 | 137.5 | 6.60e-4 | | | | |
+ | ZT1.1 | 137.5 | 5.81e-4 (−11.9%) | 35 of 40 | +7.7% / −37.9% | 146.1 kb/s | 5.9% |
+ | E1 (`-E1`, A1 + E1) | 137.4 | 5.32e-4 (−19.4%) | 37 of 40 | +6.2% / −44.0% | 152.3 kb/s | 9.8% |
+-| E1 on ZT1.1 (`-E1Z`) | 137.5 | 4.81e-4 (−27.1%) | 37 of 40 | +9.5% / −60.8% | 159.6 kb/s | 13.9% |
++| E1 on ZT1.1 without the map (previous `-E1Z`) | 137.5 | 4.81e-4 (−27.1%) | 37 of 40 | +9.5% / −60.8% | 159.6 kb/s | 13.9% |
++| E1 on ZT1.1 with the per-band error map (`-E1Z`) | 137.5 | 4.60e-4 (−30.3%) | 39 of 40 | +0.6% / −61.3% | 163.3 kb/s | 15.8% |
+ 
+ The A1 bitrate for the same distance is read off A1's own curve (−V56 …
+ −V92, interpolated on a log–log scale). E1 was not fitted on these clips; only
+ `mu` was calibrated, as one number for all 40. On the 13 clips that were held
+-out of the ZT1 fit, E1 saves 10.5% and E1 on ZT1.1 saves 15.9%.
++out of the ZT1 fit, E1 saves 10.5%, E1 on ZT1.1 15.9% without the map and
++17.7% with it.
+ 
+ E1 also moves bits between files, as any quality-targeted VBR does. Speech and
+ sparse clips get up to 10% more bits than with A1, for 28–44% lower distance.
+@@ -246,16 +250,50 @@ Wait Until Tonight" (+4.3%, 8.2% fewer) and "Robots" (+1.2%, 6.5% fewer).
+ | A1 | | | | | | 4.27e-3 | 5.89e-3 |
+ | ZT1.1 | 0.94 | 36 | 6 | 0 | 22% better | 4.20e-3 | 6.14e-3 |
+ | E1 | 0.86 | 28 | 3 | 0 | 39% better | 2.87e-3 | 4.25e-3 |
+-| E1 on ZT1.1 | 0.81 | 46 | 1 | 0 | 52% better | 2.67e-3 | 4.10e-3 |
++| E1 on ZT1.1, no map | 0.81 | 46 | 1 | 0 | 52% better | 2.67e-3 | 4.10e-3 |
++| `-E1Z` (with the map) | 0.77 | 7 | 0 | 0 | 52% better | 2.67e-3 | 4.06e-3 |
+ 
+ E1 mostly improves the worst moments: its worst 0.1% of 11.75 ms steps score
+ 33% better than A1's. Its three blocks more than 25% worse are in "Can't Wait
+ Until Tonight" (0:08.6 and 0:28.3, 1.28 and 1.26 times A1's distance) and
+ "Waiting" (0:02.5, 1.25 times).
+ 
++### Per-band error map (in `-E1Z`)
++
++The 8 tries shift every band below 16 kHz by the same amount. The map lets
++bands differ. Every scored try also keeps its Zimtohrli loss per frequency
++channel and its bits per scalefactor band (Huffman bits in the tables the
++allocator chose, plus the band's scalefactor length). The 128 channels are
++mapped onto the bands by centre frequency. Each band then picks, among the
++8 tries, the offset with the lowest band loss / running distance + `mu` ×
++band bits. Those per-band offsets make a 9th try, which is quantized and
++scored exactly like the others and coded only if its J is the lowest of all.
++
++* The safeguards carry over band by band. A transient granule's tries only
++  have offsets ≤ 0, so its mixed try has too. Bands at or above 16 kHz keep
++  offset 0. As soon as one band has a positive offset, the mixed try counts
++  as a try with fewer bits, so the hole and 1.25× local-loss guards apply.
++* Cost: one more try, 11% slower than the previous `-E1Z` (0.76 against
++  0.69 s per second of audio, measured on 4 clips).
++* The mixed try was coded in 42% of the searched granules over the 40 clips
++  (23,639 of 56,791).
++* Against the previous `-E1Z` at the same bitrate, the distance is 4.4% lower
++  (better on all 40 clips, by 0.7% to 8.1%). At equal Zimtohrli that is about
++  2% fewer bits: 1.7% read off the previous `-E1Z`'s own curve, 2.2% read off
++  A1's.
++* Where the noise moved, against the previous `-E1Z`: 0.1–0.24 dB less below
++  400 Hz and 0.05–0.14 dB less from 0.8 to 4 kHz, 0.06–0.19 dB more from 4 to
++  16 kHz. Nothing changed above 16 kHz. Spectral holes stayed within ±0.1
++  points, except 13.45% → 13.89% of cells at 14–16 kHz.
++* Short-block granules still get exactly the model's bits (ZT1.1's here).
++  Start, stop and after-stop granules get 3–6% more bits than ZT1.1, and
++  score 13% better locally.
++
+ ### Caveats
+ 
+-* Zimtohrli is the only judge, and E1 has not been listened to. ABX targets:
++* Zimtohrli is the only judge, and E1 has not been listened to. The per-band
++  map follows Zimtohrli band by band, which nobody has checked against ears
++  either. ABX targets:
+   the three blocks above, "9-Have-big-expensive-car" 0:00–0:03, and the
+   speech clips, which gain the most.
+ * `mu` is calibrated for -V61 only. At other -V settings the search is the
+-- 
+2.43.0
+

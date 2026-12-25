@@ -1,0 +1,690 @@
+From 274d6e82b18f649d603b777cf6606add837b696b Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 30 Oct 2026 01:28:57 +0000
+Subject: [PATCH 01/12] ztune: gather model and allocation constants in one
+ table (stock = A1, byte-identical)
+
+---
+ Makefile                |   2 +-
+ hmp3/mp3enc_asm.vcxproj |   1 +
+ hmp3/src/amodini2.c     |  15 ++--
+ hmp3/src/bitallo3.cpp   |  79 +++++++++++++++++---
+ hmp3/src/mp3enc.cpp     |  12 ++-
+ hmp3/src/pub/ztune.h    |  84 +++++++++++++++++++++
+ hmp3/src/spdsmr.c       |  42 +++++++----
+ hmp3/src/ztune.c        | 160 ++++++++++++++++++++++++++++++++++++++++
+ 8 files changed, 359 insertions(+), 36 deletions(-)
+ create mode 100644 hmp3/src/pub/ztune.h
+ create mode 100644 hmp3/src/ztune.c
+
+diff --git a/Makefile b/Makefile
+index 95d4300..00fa762 100644
+--- a/Makefile
++++ b/Makefile
+@@ -40,7 +40,7 @@ LFLAGS_MINGW=-lstdc++ -static
+ AR=ar
+ 
+ # source files for encoder library within SRC_PREFIX
+-SRC_LIB_C=a1pack.c amodini2.c cnts.c detect.c emap.c l3init.c l3pack.c mhead.c pcmhpm.c setup.c spdsmr.c xhead.c cnt.c emdct.c filter2.c hwin.c l3math.c pow34.c sbt.c xhwin.c xsbt.c
++SRC_LIB_C=a1pack.c ztune.c amodini2.c cnts.c detect.c emap.c l3init.c l3pack.c mhead.c pcmhpm.c setup.c spdsmr.c xhead.c cnt.c emdct.c filter2.c hwin.c l3math.c pow34.c sbt.c xhwin.c xsbt.c
+ SRC_LIB_CPP=bitallo.cpp bitallo1.cpp bitallo3.cpp bitalloc.cpp bitallos.cpp bitallosc.cpp mp3enc.cpp srcc.cpp srccf.cpp
+ 
+ # source files for encoder application
+diff --git a/hmp3/mp3enc_asm.vcxproj b/hmp3/mp3enc_asm.vcxproj
+index 3c24480..c9d0df5 100644
+--- a/hmp3/mp3enc_asm.vcxproj
++++ b/hmp3/mp3enc_asm.vcxproj
+@@ -115,6 +115,7 @@
+   </ItemDefinitionGroup>
+   <ItemGroup>
+     <ClCompile Include="src\a1pack.c" />
++    <ClCompile Include="src\ztune.c" />
+     <ClCompile Include="src\amodini2.c" />
+     <ClCompile Include="src\bitallo.cpp" />
+     <ClCompile Include="src\bitallo1.cpp" />
+diff --git a/hmp3/src/amodini2.c b/hmp3/src/amodini2.c
+index aabd16f..fe639c0 100644
+--- a/hmp3/src/amodini2.c
++++ b/hmp3/src/amodini2.c
+@@ -48,6 +48,7 @@
+ #include "balow.h"      // sf band table generator
+ 
+ #include "hxtypes.h"
++#include "ztune.h"
+ 
+ static const int rate_table[2][3] = {
+     { 22050, 24000, 16000 },
+@@ -212,11 +213,11 @@ spread_barkPSX ( float bz0, float bz )
+ 
+ // conv_coef[i] = [bz = bval[i]]
+ 
+-    t1 = 1.2;
+-    t2 = 1.2;
++    t1 = zt[ZT_SPR_T1];     // stock 1.2
++    t2 = zt[ZT_SPR_T2];     // stock 1.2
+ 
+ //dt = 0.125*(4.0 - bz0);
+-    dt = ( 0.5 / 7.0 ) * ( 7.0 - bz0 );
++    dt = zt[ZT_SPR_LDT] * ( 7.0 - bz0 );   // stock ( 0.5 / 7.0 )
+     if ( dt < 0.0 )
+         dt = 0.0;
+     t1 = t1 + dt;
+@@ -225,7 +226,7 @@ spread_barkPSX ( float bz0, float bz )
+ // decrease high masking low at high freqs
+ // this helps dip at 13KHz on white noise
+ // besides, abs thres starts to soar at 13KHz
+-    dt = bz0 - 22.5;
++    dt = bz0 - zt[ZT_SPR_HDT];     // stock 22.5
+     if ( dt < 0.0 )
+         dt = 0.0;
+     t2 = t2 + dt;
+@@ -878,6 +879,8 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],
+         athres[i] =
+             finterp_fnc ( freq_absthres,
+                           freq ) * ( partLong[i + 1] - partLong[i] );
++        if ( zt[ZT_ATH_DB] != 0.0 )
++            athres[i] *= ( float ) pow ( 10.0, 0.1 * zt[ZT_ATH_DB] );
+     }
+     snr_factor[i] = 1.0f;
+     bval[i] = bval[i - 1];
+@@ -898,11 +901,11 @@ amod_initLong ( int f_select_arg, int nsb_arg, int h_id_arg, int nsumLong[],
+     assert ( ntot <= ( 2200 - 128 ) );
+ 
+ // adjust coefs for non-linear summation
+-#define alpha 0.30      // alpha factor must agree with SpdSmr.c
++// alpha factor must agree with SpdSmr.c, stock 0.30
+     for ( i = 128; i < ( ntot + 128 ); i++ )
+     {
+         if ( w_spdLong[i] > 0.0f )
+-            w_spdLong[i] = pow ( w_spdLong[i], alpha );
++            w_spdLong[i] = pow ( w_spdLong[i], zt[ZT_ALPHA] );
+     }
+ 
+ // insert norm factor in w_spd
+diff --git a/hmp3/src/bitallo3.cpp b/hmp3/src/bitallo3.cpp
+index ee98eff..9b2010f 100644
+--- a/hmp3/src/bitallo3.cpp
++++ b/hmp3/src/bitallo3.cpp
+@@ -36,6 +36,7 @@
+  * ***** END LICENSE BLOCK ***** */  
+ 
+ #include "bitallo3.h"
++#include "ztune.h"
+ 
+ extern "C"
+ {
+@@ -226,6 +227,47 @@ static int target_table[16] = {
+     15,  // 15
+ };
+ 
++/*---------------------------------------------------------------*/
++// dropout prevention: a band whose energy is less than DROP_T above its
++// noise target gets its target lowered so that the target snr becomes
++// DROP_T - (DROP_T - tsnr)*DROP_S. Stock: [-500,300] -> [0,300].
++static inline int
++zt_dropout_delta ( int tsnr )
++{
++    double T = zt[ZT_DROP_T], S = zt[ZT_DROP_S];
++    int target;
++
++    if ( T == 300.0 && S == 0.375 )
++        return 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;      // stock, exact
++    target = ( int ) floor ( T - ( T - tsnr ) * S - 0.5 );
++    return target - tsnr;
++}
++
++// tonality: noise target reduction (mb) from the band's peak-to-mean
++// energy ratio; x = band coefficients (any sign), sxx = their energy
++static inline int
++zt_tonal_delta ( const float *x, int n, float sxx )
++{
++    int j, r;
++    float m = 0.0f, a;
++
++    if ( sxx <= 0.0f )
++        return 0;
++    for ( j = 0; j < n; j++ )
++    {
++        a = x[j] * x[j];
++        if ( a > m )
++            m = a;
++    }
++    r = mbLogC ( ( float ) n * m ) - mbLogC ( sxx );     // >= 0
++    r = ( int ) ( zt[ZT_TON_K] * ( r - zt[ZT_TON_REF] ) );
++    if ( r < 0 )
++        r = 0;
++    if ( r > ( int ) zt[ZT_TON_MAX] )
++        r = ( int ) zt[ZT_TON_MAX];
++    return r;
++}
++
+ ///////////////////////////////////////////////////////////////////////////////
+ // Public Functions
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -442,6 +484,9 @@ gz_con2 = 104.585000f;
+             taperNT[i] -= 10 * mnrGOLD[i];
+         }
+     }
++    // tuned noise target offsets per band (all 0 in the stock table)
++    for ( i = 0; i < 22; i++ )
++        taperNT[i] += zt_nt_offset ( i );
+ 
+     if ( h_id == 1 )
+     {   // mpeg-1
+@@ -536,7 +581,7 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
+         }
+         else
+         {
+-            MNR0 = initialMNR + 400;
++            MNR0 = initialMNR + ( int ) zt[ZT_SHORT_MNR];      // stock 400
+         }
+         FeedbackBits =
+             BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
+@@ -855,11 +900,14 @@ CBitAllo3::startup ( SIG_MASK sm[][36], unsigned char signx[][576] )
+                 activeBands += nBand_l[i];
+                 mask = mbLogB ( sm[ch][i].mask ) - look_log_cbwmb[i];
+                 NT[ch][i] = mask - mnr + taperNT[i];    // noise target
++                if ( zt[ZT_TON_K] != 0.0 )
++                    NT[ch][i] -= zt_tonal_delta ( xr[ch] + startBand_l[i],
++                                                  nBand_l[i], xsxx[ch][i] );
+                 // dropout prevention
+                 tsnr = Noise0[ch][i] - NT[ch][i];
+-                if ( tsnr < 300 )
++                if ( tsnr < ( int ) zt[ZT_DROP_T] )
+                 {       // [-500,300] -> [0,300]
+-                    tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                    tsnr = zt_dropout_delta ( tsnr );
+                     NT[ch][i] -= tsnr;
+                 }
+             }
+@@ -912,6 +960,7 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+     int Noise0L, Noise0R;
+     int NTR, NTL;
+     int tsnr;
++    int tonL, tonR;
+ 
+ //int yNT;
+ //int d;
+@@ -939,6 +988,12 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+     {
+         n = nBand_l[i];
+         fnc_sxx ( x, n, sxx );
++        tonL = tonR = 0;
++        if ( zt[ZT_TON_K] != 0.0 )
++        {
++            tonL = zt_tonal_delta ( x, n, sxx[0] );
++            tonR = zt_tonal_delta ( x + 576, n, sxx[1] );
++        }
+         fnc_ms_process2 ( x, n, s );    //no sqrt(2) scale
+         fnc_sxx ( x, n, sxx + 2 );
+ 
+@@ -954,13 +1009,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         else
+         {
+             maskL = ( mbLogB ( sm[0][i].mask ) - cbwmb );
+-            NTL = maskL - mnr + taperNT[i];     // noise target left
++            NTL = maskL - mnr + taperNT[i] - tonL;      // noise target left
+ 
+             // dropout prevention
+             tsnr = Noise0L - NTL;
+-            if ( tsnr < 300 )
++            if ( tsnr < ( int ) zt[ZT_DROP_T] )
+             {   // [-500,300] -> [0,300]
+-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                tsnr = zt_dropout_delta ( tsnr );
+                 NTL -= tsnr;
+             }
+ 
+@@ -972,13 +1027,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         else
+         {
+             maskR = ( mbLogB ( sm[1][i].mask ) - cbwmb );
+-            NTR = maskR - mnr + taperNT[i];     // noise target right
++            NTR = maskR - mnr + taperNT[i] - tonR;      // noise target right
+ 
+             // dropout prevention
+             tsnr = Noise0R - NTR;
+-            if ( tsnr < 300 )
++            if ( tsnr < ( int ) zt[ZT_DROP_T] )
+             {   // [-500,300] -> [0,300]
+-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
++                tsnr = zt_dropout_delta ( tsnr );
+                 NTR -= tsnr;
+             }
+ 
+@@ -1015,14 +1070,14 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
+         Nsum = Noise0[0][i];
+         Ndiff = Noise0[1][i];
+ 
+-        xNT = HX_MIN ( NTL, NTR ) + 300;   // scale by 300 for ms sqrt
++        xNT = HX_MIN ( NTL, NTR ) + ( int ) zt[ZT_MS_XNT];  // scale by 300 for ms sqrt
+ 
+         NT[1][i] = NT[0][i] = xNT;
+         if ( Ndiff < xNT )
+         {
+             NT[0][i] = LogSubber ( xNT, Ndiff );
+-            if ( i < 16 )
+-                NT[0][i] -= 200;        // x7 baseline 10/25/99
++            if ( i < ( int ) zt[ZT_MS_SBN] )
++                NT[0][i] -= ( int ) zt[ZT_MS_SB];       // x7 baseline 10/25/99, stock 200
+         }
+         if ( Nsum < xNT )
+         {
+diff --git a/hmp3/src/mp3enc.cpp b/hmp3/src/mp3enc.cpp
+index 335b897..112c4bd 100644
+--- a/hmp3/src/mp3enc.cpp
++++ b/hmp3/src/mp3enc.cpp
+@@ -38,6 +38,7 @@
+ #include "mp3enc.h"
+ #include "mp3low.h"     // interface to low level routines
+ #include "filter2.h"
++#include "ztune.h"     // tuning tables (stock or Zimtohrli-tuned)
+ 
+ //#define DOSHOWCONTROL
+ 
+@@ -401,6 +402,10 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+ /*------- setup encoder parameters -----*/
+     totbitrate = setup_header ( &ec, &h );
+ 
++/*-- tuning table: Zimtohrli-tuned for MPEG-1 VBR joint stereo, else stock --*/
++    zt_setup ( ( h.id == 1 ) && ec.vbr_flag && ( h.mode == 1 ) );
++    short_block_threshold = ec.short_block_threshold + ( int ) zt[ZT_SBT_OFF];
++
+     if ( h.option != 1 )
+         return 0;       // fail init if not Layer III
+ 
+@@ -679,6 +684,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+             initialMNR = 210;
+         if ( initialMNR > 1500 )
+             initialMNR = 1500;
++        initialMNR += ( int ) zt[ZT_MNR_OFF];   // tuned VBR scale calibration
+     }
+     else
+     {
+@@ -795,7 +801,7 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
+ 
+     bac.test1 = ec.test1;
+     if ( bac.test1 < 0 )
+-        bac.test1 = 6;  // default 6 re. Neal
++        bac.test1 = ( int ) zt[ZT_TEST1];       // stock default 6 re. Neal
+     bac.test2 = ec.test2;
+     bac.test3 = ec.test3;
+ 
+@@ -1294,7 +1300,7 @@ CMp3Enc::encode_jointA (  )
+     {   // decide ms or stereo encoding 
+         m1 = BitAllo->ms_correlation2 ( xr[0], 0 );
+         m2 = BitAllo->ms_correlation2 ( xr[1], 0 );
+-        if ( ( m1 + m2 ) >= 0 )
++        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
+             ms_allocate = 1;
+     }
+ 
+@@ -1559,7 +1565,7 @@ CMp3Enc::encode_jointB (  )
+                                         side_info.gr[0][0].block_type );
+         m2 = BitAllo->ms_correlation2 ( xr[1],
+                                         side_info.gr[1][0].block_type );
+-        if ( ( m1 + m2 ) >= 0 )
++        if ( ( m1 + m2 + ( int ) zt[ZT_MS_BIAS] ) >= 0 )
+             ms_allocate = 1;
+     }
+ 
+diff --git a/hmp3/src/pub/ztune.h b/hmp3/src/pub/ztune.h
+new file mode 100644
+index 0000000..c3b81fb
+--- /dev/null
++++ b/hmp3/src/pub/ztune.h
+@@ -0,0 +1,84 @@
++/*
++ * ztune.h - tuning constants of the Helix MP3 encoder's psychoacoustic model
++ * and bit allocation, gathered in one table so they can be re-fitted.
++ *
++ * The "stock" set reproduces hmp3 5.2.4 + A1 bit for bit. The "zt" set was
++ * fitted in October 2026 against the Zimtohrli perceptual metric
++ * (google/zimtohrli with the fixes-v1 patches) at -V62, MPEG-1 VBR,
++ * joint stereo, 44.1 kHz, on the 40 clips of the 2014 public multiformat
++ * listening test, with a third of the clips held out of the fit.
++ *
++ * Selection (environment, read once per encoder init):
++ *   HMP3_ZT=0          stock constants (output identical to A1)
++ *   HMP3_ZT=1          Zimtohrli-tuned constants (default for MPEG-1 VBR)
++ *   HMP3_ZT_SET="NAME=value,NAME=value"   override single entries (testing)
++ *   HMP3_ZT_PRINT=1    print the active table to stderr
++ * CBR, MPEG-2/2.5 and every mode other than MPEG-1 VBR always use stock.
++ */
++#ifndef _ZTUNE_H_
++#define _ZTUNE_H_
++
++#ifdef __cplusplus
++extern "C"
++{
++#endif
++
++    enum
++    {
++        ZT_MNR_OFF = 0,     /* VBR noise target offset in mb (100 mb = 1 dB), + = fewer bits */
++        ZT_NT_K0,           /* long-block noise target offset (mb) at sfb 0; + = more noise */
++        ZT_NT_K1,           /* ... at sfb 3 */
++        ZT_NT_K2,           /* ... at sfb 6 */
++        ZT_NT_K3,           /* ... at sfb 9 */
++        ZT_NT_K4,           /* ... at sfb 12 */
++        ZT_NT_K5,           /* ... at sfb 15 */
++        ZT_NT_K6,           /* ... at sfb 18 */
++        ZT_NT_K7,           /* ... at sfb 21; linear in between */
++        ZT_SM_SNRMUL,       /* masking offset d = SNRMUL*mean_snr + OFF + ... (1.3) */
++        ZT_SM_OFF,          /* (-850 mb) */
++        ZT_SM_DVTHR,        /* snr ripple threshold (500 mb) */
++        ZT_SM_DMIN,         /* lower clamp of d (-2000 mb) */
++        ZT_SM_DMAX,         /* upper clamp of d (600 mb) */
++        ZT_SM_DADD,         /* constant added to d (300 mb) */
++        ZT_SM_DMREF,        /* high-band tilt dm0 = (DMREF - d) / DMDIV (300) */
++        ZT_SM_DMDIV,        /* (16) */
++        ZT_SM_DMSTART,      /* tilt starts above this coder band (13) */
++        ZT_SM_SNRFLOOR,     /* per-partition snr floor in the mean (-200 mb) */
++        ZT_PE_MUL,          /* pre-echo: allowed mask growth vs previous granule (2.0) */
++        ZT_PE_FLOOR,        /* pre-echo: floor as fraction of current mask (0.1) */
++        ZT_SPR_T1,          /* spreading slope factor, lower masks higher (1.2) */
++        ZT_SPR_T2,          /* spreading slope factor, higher masks lower (1.2) */
++        ZT_SPR_LDT,         /* low-frequency slope increase per bark below 7 bark (0.5/7) */
++        ZT_SPR_HDT,         /* bark above which the downward slope steepens (22.5) */
++        ZT_ALPHA,           /* non-linear (power law) mask summation exponent (0.30) */
++        ZT_ATH_DB,          /* absolute threshold offset in dB (0) */
++        ZT_TEST1,           /* noise target smoothing f/16 toward band average (6) */
++        ZT_DROP_T,          /* dropout prevention below this target snr (300 mb) */
++        ZT_DROP_S,          /* dropout prevention slope (0.375) */
++        ZT_MS_XNT,          /* M/S noise target over min(L,R) target (300 mb) */
++        ZT_MS_SB,           /* extra mid-channel margin when side is below target (200 mb) */
++        ZT_MS_SBN,          /* ... applied to coder bands below this (16) */
++        ZT_MS_BIAS,         /* bias of the M/S decision (0; + = more M/S) */
++        ZT_SHORT_MNR,       /* VBR short-block MNR over long-block MNR (400 mb) */
++        ZT_SBT_OFF,         /* offset added to the short block threshold (0 mb) */
++        ZT_TON_K,           /* tonality: noise target lowered by TON_K*(peak/mean - TON_REF) */
++        ZT_TON_REF,         /*   peak-to-mean ratio (mb) treated as noise-like */
++        ZT_TON_MAX,         /*   largest reduction (mb) */
++        ZT_N
++    };
++
++    extern double zt[ZT_N];
++    extern int zt_mode;         /* 0 = stock, 1 = Zimtohrli-tuned */
++
++    /* select the table; call once per encoder init before the model tables
++       are built. mpeg1_vbr = 1 for MPEG-1 VBR; returns zt_mode */
++    int zt_setup ( int mpeg1_vbr );
++
++    /* long-block noise target offset (mb) of coder band i (0..21) */
++    int zt_nt_offset ( int i );
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _ZTUNE_H_ */
+diff --git a/hmp3/src/spdsmr.c b/hmp3/src/spdsmr.c
+index 10b36cd..583216d 100644
+--- a/hmp3/src/spdsmr.c
++++ b/hmp3/src/spdsmr.c
+@@ -56,6 +56,7 @@
+ 
+ #include "balow.h"      // mbLogC
+ #include "hxtypes.h"
++#include "ztune.h"
+ 
+ extern int iframe;      // for testing
+ 
+@@ -214,8 +215,11 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ //  w starts at w+128,  w = absolute thres  w64-128 reserved
+ //
+ 
+-// non-linear summation - must match value used in amodini
+-#define alpha 0.30f
++// non-linear summation - must match value used in amodini (stock 0.30f)
++    const float alpha = ( float ) zt[ZT_ALPHA];
++    const float pe_mul = ( float ) zt[ZT_PE_MUL];       // stock 2.0
++    const float pe_floor = ( float ) zt[ZT_PE_FLOOR];   // stock 0.1f
++    const int snr_floor = ( int ) zt[ZT_SM_SNRFLOOR];   // stock -200
+ 
+     npart = c[64].count;
+ // round up to even, npart can be odd, 
+@@ -254,7 +258,7 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ 
+         if ( snr > 0 )
+             nsnr++;
+-        totsnr += HX_MAX ( -200, snr );
++        totsnr += HX_MAX ( snr_floor, snr );
+         snrvar += abs ( snr - snr0 );
+         snr0 = snr;
+     }
+@@ -262,31 +266,41 @@ spd_smrLongEcho ( float e[64], float esave[64],
+     d = 0;
+     if ( nsnr > 0 )
+     {
+-        d0 = round_to_int ( 1.3f * ( totsnr / npart ) - 850 );
++        // stock: 1.3f, -850, 500, -2000, 600
++        d0 = round_to_int ( ( float ) zt[ZT_SM_SNRMUL] * ( totsnr / npart ) +
++                            ( float ) zt[ZT_SM_OFF] );
+         itmp = snrvar / npart;
+-        dv = HX_MIN ( 500 - itmp, 0 );
++        dv = HX_MIN ( ( int ) zt[ZT_SM_DVTHR] - itmp, 0 );
+         d = d0 + dv;
+-        d = HX_MAX ( d, -2000 );
+-        d = HX_MIN ( d, 600 );
++        d = HX_MAX ( d, ( int ) zt[ZT_SM_DMIN] );
++        d = HX_MIN ( d, ( int ) zt[ZT_SM_DMAX] );
++    }
++    d += ( int ) zt[ZT_SM_DADD];        // 8/16/00 bit rate adjust, stock 300
++    // 8/16/00, stock ( 300 - d ) >> 4, arithmetic shift = floor division
++    {
++        int dmdiv = ( int ) zt[ZT_SM_DMDIV];
++        int num = ( int ) zt[ZT_SM_DMREF] - d;
++        if ( dmdiv == 16 )
++            dm0 = num >> 4;
++        else
++            dm0 = ( int ) floor ( ( double ) num / ( dmdiv > 0 ? dmdiv : 1 ) );
+     }
+-    d += 300;   // 8/16/00 bit rate adjust
+-    dm0 = ( 300 - d ) >> 4;     // 8/16/00
+ 
+     m = 0;
+     itmp = 0;
+     for ( i = 0; i < npart; i += 2 )
+     {
+-        dm = HX_MAX ( dm0 * HX_MAX ( m - 13, 0 ), 0 );
++        dm = HX_MAX ( dm0 * HX_MAX ( m - ( int ) zt[ZT_SM_DMSTART], 0 ), 0 );
+         a = mbExp ( d + dm );
+ 
+         s1 = a * stab[i];
+         t = esave[i];
+-        esave[i] = 2.0 * s1;
++        esave[i] = pe_mul * s1;
+         if ( block_type != 3 )
+         {
+             if ( s1 > t )
+             {   // pre-echo
+-                x = 0.1f * s1;
++                x = pe_floor * s1;
+                 s1 = t;
+                 if ( s1 < x )
+                     s1 = x;
+@@ -295,12 +309,12 @@ spd_smrLongEcho ( float e[64], float esave[64],
+ 
+         s2 = a * stab[i + 1];
+         t = esave[i + 1];
+-        esave[i + 1] = 2.0f * s2;
++        esave[i + 1] = pe_mul * s2;
+         if ( block_type != 3 )
+         {
+             if ( s2 > t )
+             {
+-                x = 0.1f * s2;
++                x = pe_floor * s2;
+                 s2 = t;
+                 if ( s2 < x )
+                     s2 = x;
+diff --git a/hmp3/src/ztune.c b/hmp3/src/ztune.c
+new file mode 100644
+index 0000000..03bd5c7
+--- /dev/null
++++ b/hmp3/src/ztune.c
+@@ -0,0 +1,160 @@
++/*
++ * ztune.c - tuning tables for the Helix MP3 encoder, see pub/ztune.h
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ztune.h"
++
++typedef struct
++{
++    const char *name;
++    double stock;
++} ZT_DEF;
++
++static const ZT_DEF zt_def[ZT_N] = {
++    { "MNR_OFF", 0.0 },
++    { "NT_K0", 0.0 }, { "NT_K1", 0.0 }, { "NT_K2", 0.0 }, { "NT_K3", 0.0 },
++    { "NT_K4", 0.0 }, { "NT_K5", 0.0 }, { "NT_K6", 0.0 }, { "NT_K7", 0.0 },
++    { "SM_SNRMUL", 1.3 },
++    { "SM_OFF", -850.0 },
++    { "SM_DVTHR", 500.0 },
++    { "SM_DMIN", -2000.0 },
++    { "SM_DMAX", 600.0 },
++    { "SM_DADD", 300.0 },
++    { "SM_DMREF", 300.0 },
++    { "SM_DMDIV", 16.0 },
++    { "SM_DMSTART", 13.0 },
++    { "SM_SNRFLOOR", -200.0 },
++    { "PE_MUL", 2.0 },
++    { "PE_FLOOR", 0.1 },
++    { "SPR_T1", 1.2 },
++    { "SPR_T2", 1.2 },
++    { "SPR_LDT", 0.5 / 7.0 },
++    { "SPR_HDT", 22.5 },
++    { "ALPHA", 0.30 },
++    { "ATH_DB", 0.0 },
++    { "TEST1", 6.0 },
++    { "DROP_T", 300.0 },
++    { "DROP_S", 0.375 },
++    { "MS_XNT", 300.0 },
++    { "MS_SB", 200.0 },
++    { "MS_SBN", 16.0 },
++    { "MS_BIAS", 0.0 },
++    { "SHORT_MNR", 400.0 },
++    { "SBT_OFF", 0.0 },
++    { "TON_K", 0.0 },
++    { "TON_REF", 0.0 },
++    { "TON_MAX", 0.0 },
++};
++
++/* Zimtohrli-tuned values: entries not listed here keep their stock value.
++   Filled in from the fit (see the README for how it was made). */
++typedef struct
++{
++    int id;
++    double value;
++} ZT_SETV;
++
++static const ZT_SETV zt_tuned[] = {
++    { -1, 0.0 }                 /* end */
++};
++
++double zt[ZT_N];
++int zt_mode = 0;
++
++static int nt_off[22];
++
++static void
++zt_apply_env_set ( const char *s )
++{
++    char buf[4096];
++    char *tok, *end, *eq;
++    int i, n;
++
++    if ( s == NULL )
++        return;
++    strncpy ( buf, s, sizeof ( buf ) - 1 );
++    buf[sizeof ( buf ) - 1] = 0;
++    n = ( int ) strlen ( buf );
++    for ( i = 0; i < n; i++ )
++        if ( buf[i] == ',' || buf[i] == ';' || buf[i] == ' ' )
++            buf[i] = 0;
++    for ( tok = buf; tok < buf + n; tok = end + 1 )
++    {
++        end = tok + strlen ( tok );
++        if ( *tok == 0 )
++            continue;
++        eq = strchr ( tok, '=' );
++        if ( eq == NULL )
++            continue;
++        *eq = 0;
++        for ( i = 0; i < ZT_N; i++ )
++        {
++            if ( strcmp ( tok, zt_def[i].name ) == 0 )
++            {
++                zt[i] = atof ( eq + 1 );
++                break;
++            }
++        }
++        if ( i == ZT_N )
++            fprintf ( stderr, "\n HMP3_ZT_SET: unknown name %s", tok );
++    }
++}
++
++int
++zt_setup ( int mpeg1_vbr )
++{
++    int i, k;
++    const char *e;
++    static const int knot[8] = { 0, 3, 6, 9, 12, 15, 18, 21 };
++
++    for ( i = 0; i < ZT_N; i++ )
++        zt[i] = zt_def[i].stock;
++
++    zt_mode = mpeg1_vbr ? 1 : 0;
++    e = getenv ( "HMP3_ZT" );
++    if ( e != NULL && e[0] == '0' )
++        zt_mode = 0;
++
++    if ( zt_mode )
++    {
++        for ( i = 0; zt_tuned[i].id >= 0; i++ )
++            zt[zt_tuned[i].id] = zt_tuned[i].value;
++        zt_apply_env_set ( getenv ( "HMP3_ZT_SET" ) );
++    }
++
++    /* noise target offsets per coder band, linear between knots */
++    for ( k = 0; k < 7; k++ )
++    {
++        for ( i = knot[k]; i <= knot[k + 1]; i++ )
++        {
++            double a = zt[ZT_NT_K0 + k], b = zt[ZT_NT_K0 + k + 1];
++            double f = ( double ) ( i - knot[k] ) / ( knot[k + 1] - knot[k] );
++            double v = a + f * ( b - a );
++            nt_off[i] = ( int ) ( v < 0 ? v - 0.5 : v + 0.5 );
++        }
++    }
++
++    e = getenv ( "HMP3_ZT_PRINT" );
++    if ( e != NULL && e[0] == '1' )
++    {
++        fprintf ( stderr, "\n ztune mode %d:", zt_mode );
++        for ( i = 0; i < ZT_N; i++ )
++            fprintf ( stderr, "%s%s=%g", ( i % 6 ) ? " " : "\n   ",
++                      zt_def[i].name, zt[i] );
++        fprintf ( stderr, "\n" );
++    }
++    return zt_mode;
++}
++
++int
++zt_nt_offset ( int i )
++{
++    if ( i < 0 )
++        i = 0;
++    if ( i > 21 )
++        i = 21;
++    return nt_off[i];
++}
+-- 
+2.43.0
+

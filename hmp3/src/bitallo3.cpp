@@ -32,10 +32,20 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-30  model and allocation constants gathered in one tuning
+ *                 table; quantizer zero-threshold and in-band flatness
+ *                 tuning entries; short blocks keep the stock noise target;
+ *                 recalibration (ZT1.1)
+ *     2026-10-31  Zimtohrli-scored allocation search with safeguards (-E1,
+ *                 -E1Z)
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */  
 
 #include "bitallo3.h"
+#include "ztune.h"
 
 extern "C"
 {
@@ -226,6 +236,71 @@ static int target_table[16] = {
     15,  // 15
 };
 
+/*---------------------------------------------------------------*/
+// dropout prevention: a band whose energy is less than DROP_T above its
+// noise target gets its target lowered so that the target snr becomes
+// DROP_T - (DROP_T - tsnr)*DROP_S. Stock: [-500,300] -> [0,300].
+static inline int
+zt_dropout_delta ( int tsnr )
+{
+    double T = zt[ZT_DROP_T], S = zt[ZT_DROP_S];
+    int target;
+
+    if ( T == 300.0 && S == 0.375 )
+        return 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;      // stock, exact
+    target = ( int ) floor ( T - ( T - tsnr ) * S - 0.5 );
+    return target - tsnr;
+}
+
+// tonality: noise target reduction (mb) from the band's peak-to-mean
+// energy ratio; x = band coefficients (any sign), sxx = their energy
+static inline int
+zt_tonal_delta ( const float *x, int n, float sxx )
+{
+    int j, r;
+    float m = 0.0f, a;
+
+    if ( sxx <= 0.0f )
+        return 0;
+    for ( j = 0; j < n; j++ )
+    {
+        a = x[j] * x[j];
+        if ( a > m )
+            m = a;
+    }
+    r = mbLogC ( ( float ) n * m ) - mbLogC ( sxx );     // >= 0
+    r = ( int ) ( zt[ZT_TON_K] * ( r - zt[ZT_TON_REF] ) );
+    if ( r < 0 )
+        r = 0;
+    if ( r > ( int ) zt[ZT_TON_MAX] )
+        r = ( int ) zt[ZT_TON_MAX];
+    return r;
+}
+
+// spectral flatness: noise target reduction (mb) from the band's
+// geometric-to-arithmetic mean energy ratio (sfm <= 0 mb)
+static inline int
+zt_flat_delta ( const float *x, int n, float sxx )
+{
+    int j, r;
+    float mean, eps;
+    int lsum = 0;
+
+    if ( sxx <= 0.0f || n <= 0 )
+        return 0;
+    mean = sxx / ( float ) n;
+    eps = 0.001f * mean;        // -30 dB floor per coefficient
+    for ( j = 0; j < n; j++ )
+        lsum += mbLogC ( x[j] * x[j] + eps );
+    r = mbLogC ( mean + eps ) - lsum / n;       // = -sfm >= 0
+    r = ( int ) ( zt[ZT_FLAT_K] * ( r - zt[ZT_FLAT_REF] ) );
+    if ( r < 0 )
+        r = 0;
+    if ( r > ( int ) zt[ZT_FLAT_MAX] )
+        r = ( int ) zt[ZT_FLAT_MAX];
+    return r;
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // Public Functions
 ///////////////////////////////////////////////////////////////////////////////
@@ -258,6 +333,7 @@ ill_is_pos ( 7 ), ms_correlation_memory ( 0 ), int_dummy ( 0 )
     memset ( ix10x, 0, sizeof ( ix10x ) );
     memset ( preemp, 0, sizeof ( preemp ) );
     memset ( scalefactor_scale, 0, sizeof ( scalefactor_scale ) );
+    memset ( e1_dNT, 0, sizeof ( e1_dNT ) );
 
 }
 
@@ -442,6 +518,9 @@ gz_con2 = 104.585000f;
             taperNT[i] -= 10 * mnrGOLD[i];
         }
     }
+    // tuned noise target offsets per band (all 0 in the stock table)
+    for ( i = 0; i < 22; i++ )
+        taperNT[i] += zt_nt_offset ( i );
 
     if ( h_id == 1 )
     {   // mpeg-1
@@ -536,7 +615,9 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
         }
         else
         {
-            MNR0 = initialMNR + 400;
+            // short blocks keep the uncalibrated MNR: the VBR calibration
+            // (MNR_OFF) is for the long-block tuning only
+            MNR0 = initialMNR - ( int ) zt[ZT_MNR_OFF] + ( int ) zt[ZT_SHORT_MNR];  // stock +400
         }
         FeedbackBits =
             BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
@@ -854,12 +935,18 @@ CBitAllo3::startup ( SIG_MASK sm[][36], unsigned char signx[][576] )
             {
                 activeBands += nBand_l[i];
                 mask = mbLogB ( sm[ch][i].mask ) - look_log_cbwmb[i];
-                NT[ch][i] = mask - mnr + taperNT[i];    // noise target
+                NT[ch][i] = mask - mnr + taperNT[i] + e1_dNT[i];        // noise target
+                if ( zt[ZT_TON_K] != 0.0 )
+                    NT[ch][i] -= zt_tonal_delta ( xr[ch] + startBand_l[i],
+                                                  nBand_l[i], xsxx[ch][i] );
+                if ( zt[ZT_FLAT_K] != 0.0 )
+                    NT[ch][i] -= zt_flat_delta ( xr[ch] + startBand_l[i],
+                                                 nBand_l[i], xsxx[ch][i] );
                 // dropout prevention
                 tsnr = Noise0[ch][i] - NT[ch][i];
-                if ( tsnr < 300 )
+                if ( tsnr < ( int ) zt[ZT_DROP_T] )
                 {       // [-500,300] -> [0,300]
-                    tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
+                    tsnr = zt_dropout_delta ( tsnr );
                     NT[ch][i] -= tsnr;
                 }
             }
@@ -912,6 +999,7 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
     int Noise0L, Noise0R;
     int NTR, NTL;
     int tsnr;
+    int tonL, tonR;
 
 //int yNT;
 //int d;
@@ -939,6 +1027,17 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
     {
         n = nBand_l[i];
         fnc_sxx ( x, n, sxx );
+        tonL = tonR = 0;
+        if ( zt[ZT_TON_K] != 0.0 )
+        {
+            tonL = zt_tonal_delta ( x, n, sxx[0] );
+            tonR = zt_tonal_delta ( x + 576, n, sxx[1] );
+        }
+        if ( zt[ZT_FLAT_K] != 0.0 )
+        {
+            tonL += zt_flat_delta ( x, n, sxx[0] );
+            tonR += zt_flat_delta ( x + 576, n, sxx[1] );
+        }
         fnc_ms_process2 ( x, n, s );    //no sqrt(2) scale
         fnc_sxx ( x, n, sxx + 2 );
 
@@ -954,13 +1053,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
         else
         {
             maskL = ( mbLogB ( sm[0][i].mask ) - cbwmb );
-            NTL = maskL - mnr + taperNT[i];     // noise target left
+            NTL = maskL - mnr + taperNT[i] - tonL + e1_dNT[i];  // noise target left
 
             // dropout prevention
             tsnr = Noise0L - NTL;
-            if ( tsnr < 300 )
+            if ( tsnr < ( int ) zt[ZT_DROP_T] )
             {   // [-500,300] -> [0,300]
-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
+                tsnr = zt_dropout_delta ( tsnr );
                 NTL -= tsnr;
             }
 
@@ -972,13 +1071,13 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
         else
         {
             maskR = ( mbLogB ( sm[1][i].mask ) - cbwmb );
-            NTR = maskR - mnr + taperNT[i];     // noise target right
+            NTR = maskR - mnr + taperNT[i] - tonR + e1_dNT[i];  // noise target right
 
             // dropout prevention
             tsnr = Noise0R - NTR;
-            if ( tsnr < 300 )
+            if ( tsnr < ( int ) zt[ZT_DROP_T] )
             {   // [-500,300] -> [0,300]
-                tsnr = 187 + ( ( 3 * tsnr ) >> 3 ) - tsnr;
+                tsnr = zt_dropout_delta ( tsnr );
                 NTR -= tsnr;
             }
 
@@ -1015,14 +1114,14 @@ CBitAllo3::startup_ms2 ( SIG_MASK sm[][36], unsigned char signx[][576] )
         Nsum = Noise0[0][i];
         Ndiff = Noise0[1][i];
 
-        xNT = HX_MIN ( NTL, NTR ) + 300;   // scale by 300 for ms sqrt
+        xNT = HX_MIN ( NTL, NTR ) + ( int ) zt[ZT_MS_XNT];  // scale by 300 for ms sqrt
 
         NT[1][i] = NT[0][i] = xNT;
         if ( Ndiff < xNT )
         {
             NT[0][i] = LogSubber ( xNT, Ndiff );
-            if ( i < 16 )
-                NT[0][i] -= 200;        // x7 baseline 10/25/99
+            if ( i < ( int ) zt[ZT_MS_SBN] )
+                NT[0][i] -= ( int ) zt[ZT_MS_SB];       // x7 baseline 10/25/99, stock 200
         }
         if ( Nsum < xNT )
         {

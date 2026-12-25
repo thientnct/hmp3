@@ -1,0 +1,28 @@
+These patches go on top of the A1 snapshot: branch exhaustive-huffman-partition of
+https://github.com/IgorCv2/hmp3 (stock hmp3 5.2.4 plus A1).
+
+  git am --keep-cr patches/0*.patch      (in a git checkout of the A1 snapshot)
+or
+  patch -p1 --binary < patches/A1-to-E1-PBM-combined.diff
+
+--keep-cr / --binary matter because hmp3/mp3enc_asm.vcxproj has CRLF line ends.
+ZT1.1-to-E1-PBM.diff holds 0006-0012, for a tree with 0001-0005 applied;
+E1-to-E1-PBM.diff holds 0010-0012, for a tree with 0001-0009 applied.
+
+0001 gathers the model and allocation constants in one table (output identical to A1)
+0002 adds the quantizer threshold and in-band flatness entries, version string, help text
+0003 the ZT1 values (Zimtohrli-tuned at -V62)
+0004 README section
+0005 ZT1.1: short blocks keep A1's noise target; recalibration; README
+0006 E1: in-encoder MP3 decoder, 48 kHz resampler, plain-C Zimtohrli port (not used yet)
+0007 E1: the per-granule search, its safeguards, -E1 / -E1Z, calibrated bit weights
+0008 README: E1 section
+0009 Zimtohrli copyright / Apache-2.0 notice in e1zim.c, license text
+0010 E1: per-band error map in -E1Z (a 9th, band-by-band mixed try)
+0011 README: per-band error map results
+0012 license notices: dated change notices in every changed or added file (RPSL
+     2.1(c)), Object Code Notice and source location in the startup banner
+     (RPSL 2.1(e)), MIT LICENSE file, README license section
+
+Build: make (Linux, MSYS2), or hmp3/mp3enc_asm.vcxproj (Visual Studio), or
+tools/win64-cross/build_win64.sh (Linux -> Windows x64 with clang + lld).

@@ -1,0 +1,654 @@
+From b45e753087b3934344d2cbfc62fba4625e18600a Mon Sep 17 00:00:00 2001
+From: Igor <igor.dyakonov@gmail.com>
+Date: Fri, 6 Nov 2026 07:13:16 +0000
+Subject: [PATCH 10/12] E1: per-band error map in -E1Z
+
+Every scored try keeps its Zimtohrli loss per channel and its bits per
+scalefactor band (L3_huff_band_bits: Huffman bits in the allocator's
+tables, plus scalefactor lengths). Each band below 16 kHz takes the
+offset with the lowest band loss / running distance + mu x band bits among
+the uniform tries; those per-band offsets make a 9th try, quantized and
+scored like the others, coded only if its J is lowest. Safeguards hold
+band by band; the mix counts as a try with fewer bits for the hole and
+local-loss guards when any band has a positive offset.
+
+-E1Z now includes it (mu 0.39 keeps A1's -V61 bitrate); HMP3_E1_BANDS=0
+gives the previous -E1Z byte for byte; -E1 is unchanged. The stock try is
+looked up as try 0 (the mixed try also has offset 0 in cand[]).
+Version 5.2.4+A1+ZT1.1+E1+PBM.
+---
+ hmp3/src/e1.c           | 210 ++++++++++++++++++++++++++++++++++++----
+ hmp3/src/e1zim.c        |  17 +++-
+ hmp3/src/l3pack.c       |  65 +++++++++++++
+ hmp3/src/mp3enc.cpp     |  24 ++++-
+ hmp3/src/pub/bitallo3.h |   6 ++
+ hmp3/src/pub/e1.h       |  12 ++-
+ hmp3/src/test/tomp3.cpp |  14 ++-
+ 7 files changed, 319 insertions(+), 29 deletions(-)
+
+diff --git a/hmp3/src/e1.c b/hmp3/src/e1.c
+index 91536c4..26b10a0 100644
+--- a/hmp3/src/e1.c
++++ b/hmp3/src/e1.c
+@@ -26,6 +26,19 @@
+  * clip-level optimum for a geometric-mean distance), bits = Huffman bits as
+  * counted by the allocator + scalefactor bits.
+  *
++ * Per-band error map (part of -E1Z; HMP3_E1_BANDS=0/1 to change): every
++ * scored try also keeps its Zimtohrli loss per channel, summed over the
++ * cells it can change, and its bits per scalefactor band (the Huffman
++ * tables the allocator chose, plus the band's scalefactor length). With the
++ * channels mapped onto the bands below 16 kHz, each band picks the offset
++ * whose band loss / dbar + mu x band bits was lowest among the uniform
++ * tries. Those per-band offsets make one more try, quantized and scored
++ * exactly like the others; it is coded only if its J is the lowest. All
++ * safeguards hold band by band (a transient granule's tries, so also the
++ * mix, only have offsets <= 0; bands at or above 16 kHz keep offset 0; the
++ * mix counts as a try with fewer bits, for the two guards below, as soon as
++ * one band has a positive offset).
++ *
+  * Safeguards: block types and the M/S decision are made before E1 and kept;
+  * short granules are not searched; start, stop, the long granule after a
+  * stop, and long granules next to an attack only get offsets <= 0 (as many
+@@ -37,8 +50,11 @@
+  * Settings (command line -E1 / -E1Z, or environment):
+  *   HMP3_E1=1          enable (model as selected by HMP3_ZT)
+  *   HMP3_E1_MU=x       weight of one bit against the normalized loss;
+- *                      default 0.44 (A1 model) / 0.40 (ZT1.1 model), where
++ *                      default 0.44 (-E1) / 0.39 (-E1Z, with the per-band
++ *                      map) / 0.40 (ZT1.1 model without the map), where
+  *                      -V61 keeps A1's -V61 bitrate on the 40 test clips
++ *   HMP3_E1_BANDS=0/1  per-band error map try (default: on with the ZT1.1
++ *                      model, i.e. -E1Z; off with the stock model, -E1)
+  *   HMP3_E1_CAND=list  noise target offsets in mb, e.g. -400,-200,0,200
+  *   HMP3_E1_GUARD=x    a try with fewer bits may lose at most this factor
+  *                      of the stock try's local Zimtohrli loss (1.25)
+@@ -67,6 +83,8 @@ const int *e1d_sfb_long ( int sr_index );
+ #define E1_DAS    481           /* analysis + synthesis filterbank delay */
+ #define E1_MU_A1  0.44          /* default bit weight, A1 model */
+ #define E1_MU_ZT  0.40          /* default bit weight, ZT1.1 model */
++#define E1ZB_MU   0.39          /* default bit weight, ZT1.1 model with the
++                                   per-band error map (-E1Z) */
+ 
+ struct E1
+ {
+@@ -114,17 +132,28 @@ struct E1
+     int bits[MAXCAND];
+     unsigned int act[MAXCAND][2];
+     int best;
++    /* per-band error map (-E1B): loss per Zimtohrli channel and bits per
++       scalefactor band of every scored try, both audio channels summed */
++    int bands;                  /* 1 = build the mixed try */
++    int chan_band[E1Z_NCH];     /* scalefactor band of each channel, -1 none */
++    double lc[MAXCAND][E1Z_NCH];
++    int bb[MAXCAND][22];
++    int pos[MAXCAND];           /* try lowers the noise target nowhere: has an offset > 0 */
++    int kmix;                   /* index of the mixed try, -1 none */
++    int mixoff[22];
+     /* debug dumps (HMP3_E1_DUMP=prefix) */
+     FILE *fy0, *fyq, *fz, *fxf;
+     E1DecCh dec0[2], decq[2];
+     double sc_num, sc_den;
+     /* stats */
+     long long ngr, nsearch, nprot, nguard, nhole;
++    long long nmix_built, nmix_chosen, nmix_same;
+     long long hist[MAXCAND];
+     double bits_sum, bits0_sum;
+ };
+ 
+ static void base_prepare(E1 *e);
++static void sf_band_bits(const GR *gr, const SCALEFACT *sf, int hb[22]);
+ 
+ static int env_int(const char *n, int d)
+ {
+@@ -235,7 +264,12 @@ E1 *e1_create(int nchan, int samprate, int sr_index, int nsb_limit,
+     e->x_scale = (float) env_dbl("HMP3_E1_XSCALE", 1.0 / 32768.0);
+     /* bit weight: calibrated so that -V61 keeps A1's -V61 bitrate on the
+        40 test clips, separately for the stock (A1) and the ZT1.1 model */
+-    e->mu = env_dbl("HMP3_E1_MU", model ? E1_MU_ZT : E1_MU_A1);
++    /* the per-band error map is part of -E1Z (ZT1.1 model); HMP3_E1_BANDS=0
++       gives E1Z without it, =1 adds it to the stock model */
++    e->bands = env_int("HMP3_E1_BANDS", model ? 1 : 0);
++    /* the stock model with the map (HMP3_ZT=0 HMP3_E1_BANDS=1) has no
++       switch and keeps -E1's weight, not calibrated */
++    e->mu = env_dbl("HMP3_E1_MU", model ? (e->bands ? E1ZB_MU : E1_MU_ZT) : E1_MU_A1);
+     e->guard = env_dbl("HMP3_E1_GUARD", 1.25);
+     e->attfrac = env_dbl("HMP3_E1_ATT", 0.5);
+     e->sbt = short_block_threshold;
+@@ -250,6 +284,18 @@ E1 *e1_create(int nchan, int samprate, int sr_index, int nsb_limit,
+             if (t[i] * (samprate * 0.5) / 576.0 < 16000.0)
+                 e->hfband = i + 1;
+     }
++    /* per-band map: Zimtohrli channel -> scalefactor band below hfband */
++    {
++        const int *t = e1d_sfb_long(sr_index);
++        int c, b;
++        for (c = 0; c < E1Z_NCH; c++) {
++            double line = e1z_channel_hz(c) / (samprate * 0.5) * 576.0;
++            e->chan_band[c] = -1;
++            for (b = 0; b < e->hfband; b++)
++                if (line >= t[b] && line < t[b + 1])
++                    e->chan_band[c] = b;
++        }
++    }
+     /* candidates */
+     cs = getenv("HMP3_E1_CAND");
+     if (!cs || !*cs)
+@@ -407,7 +453,8 @@ static float xbl_at(E1 *e, int ch, long long n)
+ /* NSIM loss over cells [t0, t1] of channel ch; the distorted steps are the
+    committed ring below ndis, nw new steps from ndis on, and the reference
+    above that */
+-static double loss_cells(E1 *e, int ch, const float *newst, int nw, long long t0, long long t1)
++static double loss_cells(E1 *e, int ch, const float *newst, int nw, long long t0, long long t1,
++                         double *chan_sum)
+ {
+     static float A[E1Z_MAXWIN * E1Z_NCH], B[E1Z_MAXWIN * E1Z_NCH];
+     long long tf = t0 - 14, t;
+@@ -434,7 +481,7 @@ static double loss_cells(E1 *e, int ch, const float *newst, int nw, long long t0
+         memcpy(A + (t - tf) * E1Z_NCH, r, sizeof(float) * E1Z_NCH);
+         memcpy(B + (t - tf) * E1Z_NCH, d, sizeof(float) * E1Z_NCH);
+     }
+-    return e1z_nsim_local(A, B, (int) tf, (int) t0, (int) t1, NULL);
++    return e1z_nsim_local(A, B, (int) tf, (int) t0, (int) t1, NULL, chan_sum);
+ }
+ 
+ static void finalize_cells(E1 *e)
+@@ -446,7 +493,7 @@ static void finalize_cells(E1 *e)
+     while (t0 <= t1) {
+         long long tb = t0 + 40 < t1 ? t0 + 40 : t1;
+         for (ch = 0; ch < e->nch; ch++)
+-            e->csum += loss_cells(e, ch, NULL, 0, t0, tb);
++            e->csum += loss_cells(e, ch, NULL, 0, t0, tb, NULL);
+         e->ccount += (double) (tb - t0 + 1) * E1Z_NCH * e->nch;
+         t0 = tb + 1;
+     }
+@@ -485,8 +532,11 @@ void e1_granule_begin(E1 *e, const float X[2][576], const GR gr[2],
+             e->cand[e->ncand++] = d;
+         }
+     }
+-    for (k = 0; k < e->ncand; k++)
++    for (k = 0; k < MAXCAND; k++)
+         e->scored[k] = 0;
++    for (k = 0; k < e->ncand; k++)
++        e->pos[k] = e->cand[k] > 0;
++    e->kmix = -1;
+     e->best = -1;
+     e->ngr++;
+     if (e->prot)
+@@ -611,13 +661,39 @@ double e1_score(E1 *e, int k, const int ix[2][576], const unsigned char signx[2]
+     e->act[k][1] = (e->nch == 2) ? active_bands(e, ix[1], e->bt) : 0;
+     /* hole guard: a try with fewer bits may not empty a band below 16 kHz
+        that the stock try (scored first) codes; such tries are not scored */
+-    if (k > 0 && e->cand[0] == 0 && e->scored[0] && e->cand[k] > 0
++    if (k > 0 && e->cand[0] == 0 && e->scored[0] && e->pos[k]
+         && ((e->act[0][0] & ~e->act[k][0]) || (e->act[0][1] & ~e->act[k][1]))) {
+         e->nhole++;
+         e->J[k] = 1e300;
+         return e->J[k];
+     }
+ 
++    if (e->bands) {
++        /* bits per band: Huffman bits in the tables the allocator chose,
++           plus the band's scalefactor length */
++        int b, c;
++        for (b = 0; b < 22; b++)
++            e->bb[k][b] = 0;
++        for (c = 0; c < E1Z_NCH; c++)
++            e->lc[k][c] = 0.0;
++        for (ch = 0; ch < e->nch; ch++) {
++            int hb[22];
++            if (gr[ch].block_type == 2 || !gr[ch].aux_not_null)
++                continue;
++            L3_huff_band_bits(&gr[ch], ix[ch], e1d_sfb_long(e->sr_index), hb);
++            if (e->trace) {
++                int sum = 0;
++                for (b = 0; b < 22; b++)
++                    sum += hb[b];
++                if (sum != gr[ch].aux_bits)
++                    fprintf(stderr, "band bits %d != huff bits %d\n", sum, gr[ch].aux_bits);
++            }
++            sf_band_bits(&gr[ch], &sf[ch], hb);
++            for (b = 0; b < 22; b++)
++                e->bb[k][b] += hb[b];
++        }
++    }
++
+     spectrum_dq(e, ix, signx, gr, sf, ms, dq);
+     for (ch = 0; ch < e->nch; ch++) {
+         E1DecCh dz;
+@@ -657,7 +733,8 @@ double e1_score(E1 *e, int k, const int ix[2][576], const unsigned char signx[2]
+             sig[i] += e->sigb[ch][i];
+         an = e->zz[ch];
+         ns = e1z_rot_push(&an, sig, e->mbase, st);
+-        Dl += loss_cells(e, ch, st, ns, e->ndis, e->ndis + ns - 1 + 14);
++        Dl += loss_cells(e, ch, st, ns, e->ndis, e->ndis + ns - 1 + 14,
++                         e->bands ? e->lc[k] : NULL);
+     }
+     e->Dl[k] = Dl;
+     e->J[k] = Dl / dbar(e) + e->mu * bits;
+@@ -665,17 +742,108 @@ double e1_score(E1 *e, int k, const int ix[2][576], const unsigned char signx[2]
+     return e->J[k];
+ }
+ 
++/* part 2 bits per band: the slen of the band's group in the smallest
++   scalefac_compress that holds the values (long blocks) */
++static void sf_band_bits(const GR *gr, const SCALEFACT *sf, int hb[22])
++{
++    static const int s1[16] = { 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4 };
++    static const int s2[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3 };
++    int m1 = 0, m2 = 0, b, c, best = -1, bestbits = 1 << 30;
++    for (b = 0; b < 21; b++) {
++        if (b < 11) {
++            if (sf->l[b] > m1)
++                m1 = sf->l[b];
++        } else if (sf->l[b] > m2)
++            m2 = sf->l[b];
++    }
++    for (c = 0; c < 16; c++) {
++        int bits;
++        if (m1 >= (1 << s1[c]) || m2 >= (1 << s2[c]))
++            continue;
++        bits = 11 * s1[c] + 10 * s2[c];
++        if (bits < bestbits) {
++            bestbits = bits;
++            best = c;
++        }
++    }
++    if (best < 0)
++        best = 15;
++    (void) gr;
++    for (b = 0; b < 21; b++)
++        hb[b] += (b < 11) ? s1[best] : s2[best];
++}
++
++/* The per-band error map: for each band below 16 kHz, the uniform try
++   whose loss in that band's Zimtohrli channels plus mu x that band's bits
++   is lowest; their offsets together make one more try. Returns its index
++   (the caller quantizes with offsets[] and scores it with e1_score), or -1
++   when there is none (map off, no search, or the mix equals a uniform try). */
++int e1_mix(E1 *e, int offsets[22])
++{
++    double Lb[MAXCAND][22];
++    int k, b, c, n = 0, allsame = 1;
++    const double inv = 1.0 / dbar(e);
++    if (!e->bands || e->ncand < 2 || e->ncand >= MAXCAND)
++        return -1;
++    for (k = 0; k < e->ncand; k++) {
++        if (!e->scored[k])
++            continue;
++        n++;
++        for (b = 0; b < 22; b++)
++            Lb[k][b] = 0.0;
++        for (c = 0; c < E1Z_NCH; c++)
++            if (e->chan_band[c] >= 0)
++                Lb[k][e->chan_band[c]] += e->lc[k][c];
++    }
++    if (n < 2)
++        return -1;
++    for (b = 0; b < 22; b++)
++        offsets[b] = 0;
++    for (b = 0; b < e->hfband && b < 22; b++) {
++        int kb = -1;
++        double jb = 0.0;
++        for (k = 0; k < e->ncand; k++) {
++            double j;
++            if (!e->scored[k])
++                continue;
++            j = Lb[k][b] * inv + e->mu * e->bb[k][b];
++            if (kb < 0 || j < jb) {
++                kb = k;
++                jb = j;
++            }
++        }
++        offsets[b] = e->cand[kb];
++        if (b > 0 && offsets[b] != offsets[0])
++            allsame = 0;
++    }
++    if (allsame) {
++        e->nmix_same++;
++        return -1;
++    }
++    e->kmix = e->ncand;
++    e->cand[e->kmix] = 0;       /* not a uniform offset; see mixoff */
++    e->pos[e->kmix] = 0;
++    for (b = 0; b < 22; b++) {
++        e->mixoff[b] = offsets[b];
++        if (offsets[b] > 0)
++            e->pos[e->kmix] = 1;
++    }
++    e->scored[e->kmix] = 0;
++    e->ncand++;
++    e->nmix_built++;
++    return e->kmix;
++}
++
+ int e1_choice(E1 *e)
+ {
+     int k, k0 = -1, best = -1;
+-    for (k = 0; k < e->ncand; k++)
+-        if (e->cand[k] == 0 && e->scored[k])
+-            k0 = k;
++    if (e->cand[0] == 0 && e->scored[0])
++        k0 = 0;                 /* the stock try is always scored first */
+     for (k = 0; k < e->ncand; k++) {
+         if (!e->scored[k])
+             continue;
+-        if (k0 >= 0 && e->cand[k] > 0) {
+-            /* fewer bits than stock: local Zimtohrli loss guard */
++        if (k0 >= 0 && e->pos[k]) {
++            /* fewer bits than stock somewhere: local Zimtohrli loss guard */
+             if (e->Dl[k] > e->guard * e->Dl[k0]) {
+                 e->nguard++;
+                 continue;
+@@ -687,10 +855,13 @@ int e1_choice(E1 *e)
+     if (best < 0)
+         best = (k0 >= 0) ? k0 : 0;
+     e->best = best;
++    if (e->kmix >= 0 && best == e->kmix)
++        e->nmix_chosen++;
+     if (e->trace) {
+         fprintf(stderr, "g%ld bt%d prot%d dbar %.3g:", (long) e->g, e->bt, e->prot, dbar(e));
+         for (k = 0; k < e->ncand; k++)
+-            fprintf(stderr, " [%d b%d D%.2f J%.1f]%s", e->cand[k], e->bits[k], e->Dl[k],
++            fprintf(stderr, " [%s%d b%d D%.2f J%.1f]%s", k == e->kmix ? "mix:" : "",
++                    k == e->kmix ? 0 : e->cand[k], e->bits[k], e->Dl[k],
+                     e->J[k], k == best ? "*" : "");
+         fprintf(stderr, "\n");
+     }
+@@ -749,16 +920,16 @@ void e1_granule_commit(E1 *e, const int ix[2][576], const unsigned char signx[2]
+                 }
+             }
+     }
+-    if (e->best >= 0) {
++    if (e->best >= 0 && e->best != e->kmix) {
+         int d = e->cand[e->best], idx = 0;
+         for (k = 0; k < e->ncand_all; k++)
+             if (e->cand_all[k] == d)
+                 idx = k;
+         e->hist[idx]++;
++    }
++    if (e->best >= 0 && e->cand[0] == 0 && e->scored[0]) {
+         e->bits_sum += e->bits[e->best];
+-        for (k = 0; k < e->ncand; k++)
+-            if (e->cand[k] == 0 && e->scored[k])
+-                e->bits0_sum += e->bits[k];
++        e->bits0_sum += e->bits[0];
+     }
+     e->g++;
+ }
+@@ -779,4 +950,7 @@ void e1_print_stats(E1 *e, void *file)
+         fprintf(f, " %d:%ld", e->cand_all[k], (long) e->hist[k]);
+     if (e->bits0_sum > 0)
+         fprintf(f, "\n E1: bits of chosen tries / stock tries %.4f", e->bits_sum / e->bits0_sum);
++    if (e->bands)
++        fprintf(f, "\n E1: per-band mixed try built %ld (same as a uniform try %ld), chosen %ld",
++                (long) e->nmix_built, (long) e->nmix_same, (long) e->nmix_chosen);
+ }
+diff --git a/hmp3/src/e1zim.c b/hmp3/src/e1zim.c
+index 2af9134..8e62275 100644
+--- a/hmp3/src/e1zim.c
++++ b/hmp3/src/e1zim.c
+@@ -125,6 +125,11 @@ static float zfreq(int i)
+     return kFreq[i + 1];
+ }
+ 
++double e1z_channel_hz(int c)
++{
++    return zfreq(c);
++}
++
+ void e1z_ana_init(E1ZAna *a)
+ {
+     int i;
+@@ -466,7 +471,8 @@ int e1z_ana_flush(E1ZAna *a, float *steps)
+  * the trailing window of those deviations), so t_first must be
+  * <= max(0, t0 - 14). Windows at the start of the signal and at the low
+  * channel edge are truncated but still divided by 40, as in zimtohrli.
+- * Returns sum over cells of (1 - nsim).
++ * Returns sum over cells of (1 - nsim); if given, cell_sum_out[t - t0] gets
++ * each step's sum and chan_sum_out[c] (not cleared) each channel's.
+  */
+ #define NSIM_SW 8
+ #define NSIM_CW 5
+@@ -481,7 +487,7 @@ static double e1_pow(double x, double p)
+ }
+ 
+ double e1z_nsim_local(const float *ref, const float *dis, int t_first,
+-                      int t0, int t1, double *cell_sum_out)
++                      int t0, int t1, double *cell_sum_out, double *chan_sum_out)
+ {
+     /* workspace: up to E1Z_MAXWIN steps (not reentrant) */
+     static float ma[E1Z_MAXWIN][E1Z_NCH], mb[E1Z_MAXWIN][E1Z_NCH];
+@@ -575,7 +581,12 @@ double e1z_nsim_local(const float *ref, const float *dis, int t_first,
+                 if (st < C8)
+                     st = C8;
+                 struc = e1_pow(st, P1);
+-                rowsum += 1.0 - (double) (float) inten * (double) (float) struc;
++                {
++                    const double cl = 1.0 - (double) (float) inten * (double) (float) struc;
++                    rowsum += cl;
++                    if (chan_sum_out)
++                        chan_sum_out[c] += cl;
++                }
+             }
+         }
+         if (cell_sum_out)
+diff --git a/hmp3/src/l3pack.c b/hmp3/src/l3pack.c
+index 9d5833d..7ecfe24 100644
+--- a/hmp3/src/l3pack.c
++++ b/hmp3/src/l3pack.c
+@@ -932,6 +932,71 @@ L3_pack_sf_short_MPEG2 ( SCALEFACT * sf, int is_chan, int nsf_stereo_short )
+     return scalefac_compress;
+ }
+ 
++/*====================================================================*/
++/* E1 per-band error map: the Huffman bits of one long-block granule, split
++   by scalefactor band (bounds[b] .. bounds[b + 1] - 1 are the lines of band
++   b), using the regions and tables the allocator chose. Each pair goes to
++   the band of its first line (band edges are even); a count1 quad goes to
++   the band of its first line. Counts code, sign and linbits bits, like
++   L3_pack_huff, without writing anything. */
++void
++L3_huff_band_bits ( const GR * gr_data, const int ix[576],
++                    const int bounds[23], int band_bits[22] )
++{
++    static const int width[6] = { 1, 2, 4, 8, 16, 16 };
++    int i, j, n, line = 0, b = 0;
++
++    for ( i = 0; i < 22; i++ )
++        band_bits[i] = 0;
++    for ( i = 0; i < 3; i++ )
++    {
++        const int k = gr_data->table_select[i];
++        const int icase = huff_case_table[k].icase;
++        const int linbits = huff_case_table[k].linbits;
++        const BYTE_HUFF_STRUCT *t = ( const BYTE_HUFF_STRUCT * ) huff_case_table[k].table;
++        const int w = width[icase];
++        n = gr_data->aux_nreg[i];
++        for ( j = 0; j < n; j++, line += 2 )
++        {
++            int x, y, bits;
++            if ( line >= 576 )
++                return;
++            while ( b < 21 && line >= bounds[b + 1] )
++                b++;
++            if ( icase == 0 )
++                continue;
++            x = ix[line];
++            y = ix[line + 1];
++            if ( icase == 5 )
++            {
++                const int xc = x > 15 ? 15 : x, yc = y > 15 ? 15 : y;
++                bits = t[xc * w + yc].len;
++                if ( x >= 15 )
++                    bits += linbits;
++                if ( y >= 15 )
++                    bits += linbits;
++            }
++            else
++                bits = t[x * w + y].len;
++            bits += ( x != 0 ) + ( y != 0 );
++            band_bits[b] += bits;
++        }
++    }
++    n = gr_data->aux_nquads;
++    for ( j = 0; j < n; j++, line += 4 )
++    {
++        int x, bits;
++        if ( line + 3 >= 576 )
++            return;
++        while ( b < 21 && line >= bounds[b + 1] )
++            b++;
++        x = ( ix[line] << 3 ) + ( ix[line + 1] << 2 ) + ( ix[line + 2] << 1 ) + ix[line + 3];
++        bits = ( gr_data->count1table_select == 1 ) ? 4 : huff_quada[x].len;
++        bits += ( ( x >> 3 ) & 1 ) + ( ( x >> 2 ) & 1 ) + ( ( x >> 1 ) & 1 ) + ( x & 1 );
++        band_bits[b] += bits;
++    }
++}
++
+ /*====================================================================*/
+ typedef BYTE_HUFF_STRUCT BHUFF2[2];
+ typedef BYTE_HUFF_STRUCT BHUFF4[4];
+diff --git a/hmp3/src/mp3enc.cpp b/hmp3/src/mp3enc.cpp
+index 4e41182..12476d7 100644
+--- a/hmp3/src/mp3enc.cpp
++++ b/hmp3/src/mp3enc.cpp
+@@ -1569,6 +1569,9 @@ CMp3Enc::e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
+     nc = e1_candidates ( e1, offs, 16, &hfband );
+     if ( nc > 1 )
+     {
++        int mixoff[22];
++        int kmix, last;
++
+         *e1_ba_save = *ba;
+         for ( k = 0; k < nc; k++ )
+         {
+@@ -1583,12 +1586,29 @@ CMp3Enc::e1_alloc ( int igr, int nch, int ba_min, int target, int ba_max,
+                           signx, ms );
+             e1_score ( e1, k, ix, signx, side_info.gr[igr], sf[igr], ms );
+         }
++        last = nc - 1;
++        // per-band error map (-E1ZB): one more try mixing each band's best
++        kmix = e1_mix ( e1, mixoff );
++        if ( kmix >= 0 )
++        {
++            *ba = *e1_ba_save;
++            memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
++            ba->e1_set_offsets ( mixoff );
++            ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
++                          bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
++                          signx, ms );
++            e1_score ( e1, kmix, ix, signx, side_info.gr[igr], sf[igr], ms );
++            last = kmix;
++        }
+         best = e1_choice ( e1 );
+-        if ( best != nc - 1 )
++        if ( best != last )
+         {
+             *ba = *e1_ba_save;
+             memcpy ( xr[igr], e1_xsave, sizeof ( e1_xsave ) );
+-            ba->e1_set_offset ( offs[best], hfband );
++            if ( best == kmix )
++                ba->e1_set_offsets ( mixoff );
++            else
++                ba->e1_set_offset ( offs[best], hfband );
+             ba->BitAllo ( xr[igr], sig_mask, 0, nch, ba_min, target, ba_max,
+                           bit_pool, &sf[igr][0], &side_info.gr[igr][0], ix,
+                           signx, ms );
+diff --git a/hmp3/src/pub/bitallo3.h b/hmp3/src/pub/bitallo3.h
+index 0fddedd..edfe96f 100644
+--- a/hmp3/src/pub/bitallo3.h
++++ b/hmp3/src/pub/bitallo3.h
+@@ -94,6 +94,12 @@ class CBitAllo3:public CBitAllo
+         for ( int i = 0; i < 22; i++ )
+             e1_dNT[i] = ( i < nb ) ? d : 0;
+     }
++    // E1 per-band error map: a separate offset per band
++    void e1_set_offsets ( const int d[22] )
++    {
++        for ( int i = 0; i < 22; i++ )
++            e1_dNT[i] = d[i];
++    }
+ 
+ //-data------------------------------------------------
+   private:
+diff --git a/hmp3/src/pub/e1.h b/hmp3/src/pub/e1.h
+index 7496442..efbeac9 100644
+--- a/hmp3/src/pub/e1.h
++++ b/hmp3/src/pub/e1.h
+@@ -46,7 +46,8 @@ void e1z_res_tail ( E1ZAna * a, int n, float *sig );
+ int e1z_rot_push ( E1ZAna * a, const float *sig, int m, float *steps );
+ int e1z_ana_flush ( E1ZAna * a, float *steps );
+ double e1z_nsim_local ( const float *ref, const float *dis, int t_first,
+-                        int t0, int t1, double *cell_sum_out );
++                        int t0, int t1, double *cell_sum_out,
++                        double *chan_sum_out );
+ 
+ /*----------------------- decoder pieces (e1dec.c) ----------------------*/
+ typedef struct
+@@ -109,7 +110,16 @@ int e1_candidates ( E1 * e, int *offsets, int max, int *hfband );
+ double e1_score ( E1 * e, int k, const int ix[2][576],
+                   const unsigned char signx[2][576], const GR gr[2],
+                   const SCALEFACT sf[2], int ms );
++/* per-band error map: after the uniform tries, the per-band offsets of one
++   more try (index returned; quantize with offsets[] and score it), or -1 */
++int e1_mix ( E1 * e, int offsets[22] );
+ int e1_choice ( E1 * e );       /* after scoring every try */
++/* Zimtohrli channel centre frequency, Hz (e1zim.c) */
++double e1z_channel_hz ( int c );
++/* Huffman bits of a long granule per scalefactor band (l3pack.c) */
++void L3_huff_band_bits ( const GR * gr_data, const int ix[576],
++                         const int bounds[23], int band_bits[22] );
++const int *e1d_sfb_long ( int sr_index );
+ /* the coded granule (the chosen try, or the only one) */
+ void e1_granule_commit ( E1 * e, const int ix[2][576],
+                          const unsigned char signx[2][576], const GR gr[2],
+diff --git a/hmp3/src/test/tomp3.cpp b/hmp3/src/test/tomp3.cpp
+index 34916fe..ad8f9f7 100644
+--- a/hmp3/src/test/tomp3.cpp
++++ b/hmp3/src/test/tomp3.cpp
+@@ -35,7 +35,7 @@
+  *   
+  * ***** END LICENSE BLOCK ***** */
+ 
+-const char versionstring[32] = "5.2.4+A1+ZT1.1+E1 20261031";
++const char versionstring[32] = "5.2.4+A1+ZT1.1+E1+PBM 20261106";
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -417,6 +417,7 @@ main ( int argc, char *argv_real[] )
+ 					ec_display_flag = 1;
+ 				if ( argv[i][2] == '1' )
+ 				{	// E1 search: -E1 on the stock (A1) model, -E1Z on ZT1.1
++					// (with the per-band error map try)
+ 					e1_cli ( 1 );
+ 					zt_force ( ( ( argv[i][3] == 'z' ) || ( argv[i][3] == 'Z' ) ) ? 1 : 0 );
+ 				}
+@@ -1172,9 +1173,11 @@ out_usage (  )
+ 	"\nE1        E1 search (MPEG-1 VBR): every long granule is quantized with 8 noise"
+ 	"\n          target offsets (-4..+3 dB), each try is decoded inside the encoder"
+ 	"\n          and scored with Zimtohrli, and the best quality-per-bit try is kept."
+-	"\n          -E1 runs it on the stock Helix (A1) model, -E1Z on the ZT1.1 model."
+-	"\n          Bit weight calibrated so -V61 keeps A1's -V61 bitrate. About 0.7 s"
+-	"\n          per second of audio on one core with AVX2 (about 1.1 s without)."
++	"\n          -E1 runs it on the stock Helix (A1) model, -E1Z on the ZT1.1 model,"
++	"\n          where a 9th try mixes, band by band, the offsets that did best in"
++	"\n          each band (per-band error map). Bit weight calibrated so -V61 keeps"
++	"\n          A1's -V61 bitrate. Per second of audio, one core with AVX2: -E1"
++	"\n          about 0.65 s, -E1Z about 0.75 s (about 40%% more without AVX2)."
+ 	"\n"
+ 	"\nEnvironment (MPEG-1 VBR): lossless re-coding of every frame (A1) is on."
+ 	"\n          HMP3_A1=0 stock packing, HMP3_A1=1 keep each global_gain"
+@@ -1186,7 +1189,8 @@ out_usage (  )
+ 	"\n          summary, HMP3_E1_MU=x bit weight, HMP3_E1_CAND=-400,...,300 offsets in"
+ 	"\n          1/100 dB, HMP3_E1_GUARD=1.25 local loss limit for tries with fewer bits,"
+ 	"\n          HMP3_E1_ATT=0.5 attack level (x short block threshold) for transient"
+-	"\n          protection, HMP3_E1_NOAVX2=1 force the SSE2 path\n" );
++	"\n          protection, HMP3_E1_BANDS=0 -E1Z without the per-band map (the"
++	"\n          previous -E1Z), HMP3_E1_NOAVX2=1 force the SSE2 path\n" );
+ 
+ 	return 0;
+ }
+-- 
+2.43.0
+

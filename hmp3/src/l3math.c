@@ -32,6 +32,11 @@
  *    http://www.helixcommunity.org/content/tck  
  *  
  * Contributor(s):  
+ *   Igor (https://github.com/IgorCv2), for the Ultra MP3 Encoder.
+ *   Changes to this file:
+ *     2026-10-30  quantizer zero-threshold and in-band flatness tuning
+ *                 entries
+ *     2026-11-25  license and change notices
  *   
  * ***** END LICENSE BLOCK ***** */  
 
@@ -39,6 +44,7 @@
 #include <stdio.h>
 #include <float.h>
 #include <math.h>
+#include <stdint.h>
 #include <assert.h>
 
 extern int iframe; // for testing
@@ -113,6 +119,13 @@ static float quant_table[32] = {
     0.00132f - 0.4375f, //   31
 };
 
+/* quantizer zero threshold, see ztune.h (stock 0.09460f) */
+void
+l3math_set_q0 ( float q0 )
+{
+    quant_table[0] = q0 - 0.4375f;
+}
+
 static const float con707 = 0.70710678f;
 
 static const float map_table[] = {
@@ -132,7 +145,7 @@ align16 ( float *x )
 {
     float *y;
 
-    y = ( float * ) ( ( ( ( int ) x ) + 15 ) & ( ~15 ) );
+    y = ( float * ) ( ( ( uintptr_t ) x + 15 ) & ~( uintptr_t ) 15 );     // was (int): truncated 64-bit pointers
 
     return y;
 }
